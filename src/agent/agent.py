@@ -1,9 +1,14 @@
 
 import json
+import logging
+from time import perf_counter
 
 from src.llm.base import LLMProvider
 from src.tools.definitions import TOOLS
 from src.tools.registry import ToolRegistry
+from src.agent.telemetry import ExecutionTelemetry
+
+logger = logging.getLogger(__name__)
 
 
 SYSTEM_PROMPT = """
@@ -44,10 +49,16 @@ class Agent:
         self.tool_registry = tool_registry
         self.max_iterations = max_iterations
 
-    def run(self, user_input: str) -> str | None:
+    def run(self, user_input: str, 
+            telemetry: ExecutionTelemetry | None = None) -> str | None:
 
         if not isinstance(user_input, str) or not user_input.strip():
             raise ValueError("User input must be a non-empty string.")
+
+        if telemetry is not None and not isinstance(telemetry, ExecutionTelemetry):
+            raise TypeError(
+                "telemetry must be an ExecutionTelemetry instance. "
+            )
 
         # Step 1: Initialise conversation history.
         messages = [
@@ -64,20 +75,62 @@ class Agent:
         # Step 2: Start the bounded orchestration loop.
         for iteration in range(self.max_iterations):
 
-            response = self.llm_provider.generate(
-                messages=messages,
-                tools=TOOLS
+            #Measure the size of the conversation before the LLM request
+            context_size_bytes = len(
+                json.dumps(
+                    messages,
+                    ensure_ascii=False
+                ).encode("utf-8")
             )
 
-            # print(f"\n[DEBUG] Agent iteration: {iteration + 1}")
-            # print(f"[DEBUG] Tool calls: {len(response.tool_calls)}")
+            #Start mesauring LLM request latency
+            request_started = perf_counter()
+            try:
+                response = self.llm_provider.generate(
+                    messages=messages,
+                    tools=TOOLS
+                )
 
-            # for tool_call in response.tool_calls:
-            #     print(f"[DEBUG] Requested tool: {tool_call.name}")
-            #     print(f"[DEBUG] Arguments: {tool_call.arguments}")
+            except Exception as e:
+                request_latency = perf_counter() - request_started
 
-            # if response.content:
-            #     print(f"[DEBUG] Response: {response.content[:300]}")
+                #Record the failed LLM Request
+                if telemetry is not None:
+                    try:
+                        telemetry.record_llm_request(
+                            iteration=iteration + 1,
+                            latency_seconds=request_latency,
+                            context_size_bytes=context_size_bytes,
+                            requested_tool_calls=0,
+                            succeeded=False,
+                            error_type=type(e).__name__
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Failed to record LLM request telemetry. "
+                        )
+
+                #Preserve the original Agent behaviour:
+                #Propagate the provider exception
+                raise
+
+            request_latency = perf_counter() - request_started
+
+            #Record the successful LLM request
+            if telemetry is not None:
+                try:
+                    telemetry.record_llm_request(
+                        iteration=iteration + 1,
+                        latency_seconds=request_latency,
+                        context_size_bytes=context_size_bytes,
+                        requested_tool_calls=len(response.tool_calls),
+                        succeeded=True
+                    )
+
+                except Exception:
+                    logger.exception(
+                        "Failed to recover LLM request telemetry. "
+                    )
 
             # Step 3: Check whether the LLM has finished.
             if not response.tool_calls:
@@ -111,6 +164,10 @@ class Agent:
             # Step 5: Execute the requested tools.
             for tool_call in response.tool_calls:
 
+                tool_started = perf_counter()
+                succeeded = True
+                error_type = None 
+
                 try:
                     result = self.tool_registry.execute_tool(
                         tool_name=tool_call.name,
@@ -120,10 +177,32 @@ class Agent:
                 except Exception as exc:
                     # Return execution errors to the LLM so it can
                     # potentially correct its request.
+
+                    succeeded = False
+                    error_type = type(exc).__name__ 
+
                     result = {
                         "error": type(exc).__name__,
                         "message": str(exc)
                     }
+
+                finally:
+                    tool_duration = perf_counter() - tool_started 
+
+                    if telemetry is not None:
+                        try:
+                            telemetry.record_tool_call(
+                                name=tool_call.name,
+                                arguments=tool_call.arguments,
+                                duration_seconds=tool_duration,
+                                succeeded=succeeded,
+                                error_type=error_type
+                            )
+
+                        except Exception:
+                            logger.exception(
+                                "Failed to record tool call telemetry. "
+                            )
 
                 # Step 6: Return the result against its original tool-call ID.
                 messages.append(

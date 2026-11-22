@@ -4,12 +4,14 @@ import math
 from dataclasses import dataclass, field
 from time import perf_counter
 
-@dataclass
+@dataclass(frozen=True)
 class LLMRequestMetric:
     iteration: int
     latency_seconds: float 
     context_size_bytes: int 
     requested_tool_calls: int 
+    succeeded: bool 
+    error_type: str | None 
 
 @dataclass(frozen=True)
 class ToolCallMetric:
@@ -47,7 +49,9 @@ class ExecutionTelemetry:
             iteration: int,
             latency_seconds: float,
             context_size_bytes: int,
-            requested_tool_calls: int
+            requested_tool_calls: int,
+            succeeded: bool = True,
+            error_type: str | None = None
     ) -> None:
         if (
             not isinstance(iteration, int)
@@ -86,12 +90,24 @@ class ExecutionTelemetry:
                 "requested_tool_calls must be a non-negative integer. "
             )
 
+        if not isinstance(succeeded, bool):
+            raise TypeError(
+                "succeeded must be a boolean. "
+            )
+
+        if error_type is not None and not isinstance(error_type, str):
+            raise TypeError(
+                "error_type must be a string or None. "
+            )
+
         self.llm_requests.append(
             LLMRequestMetric(
                 iteration=iteration,
                 latency_seconds=latency_seconds,
                 context_size_bytes=context_size_bytes,
-                requested_tool_calls=requested_tool_calls
+                requested_tool_calls=requested_tool_calls,
+                succeeded=succeeded,
+                error_type=error_type
             )
         )
 
@@ -217,5 +233,8 @@ class ExecutionTelemetry:
                 for name in sorted(
                     {metric.name for metric in self.tool_calls}
                 )
-            }
+            },
+            "failed_llm_request_count": sum(
+                not metric.succeeded for metric in self.llm_requests
+            )
         }

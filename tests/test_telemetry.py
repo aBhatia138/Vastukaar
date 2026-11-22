@@ -1,5 +1,261 @@
 import pytest 
+
 from src.agent.telemetry import ExecutionTelemetry
+from src.agent.agent import Agent 
+from src.llm.models import LLMResponse, ToolCall
+
+class FakeLLMProvider:
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+
+    def generate(self, messages, tools=None):
+        if not self.responses:
+            raise RuntimeError("No fake responses remaining.")
+
+        response = self.responses.pop(0)
+
+        if isinstance(response, Exception):
+            raise response
+
+        return response
+
+class FakeToolRegistry:
+
+    def __init__(self, should_fail=False):
+        self.should_fail = should_fail
+        self.executed_calls = []
+
+    def execute_tool(self, tool_name, arguments):
+        self.executed_calls.append({
+            "tool_name": tool_name,
+            "arguments": arguments
+        })
+
+        if self.should_fail:
+            raise FileNotFoundError("File does not exist.")
+
+        return {"result": "Tool executed successfully."}
+
+def test_records_successful_llm_request():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content="Repository inspected.",
+            tool_calls=[]
+        )
+    ])
+
+    registry = FakeToolRegistry()
+    telemetry = ExecutionTelemetry()
+
+    agent = Agent(provider, registry)
+
+    result = agent.run(
+        "Inspect the repository.",
+        telemetry=telemetry
+    )
+
+    assert result == "Repository inspected."
+    assert len(telemetry.llm_requests) == 1
+
+    metric = telemetry.llm_requests[0]
+
+    assert metric.iteration == 1
+    assert metric.latency_seconds >= 0
+    assert metric.context_size_bytes > 0
+    assert metric.requested_tool_calls == 0
+    assert metric.succeeded is True
+    assert metric.error_type is None
+
+def test_records_successful_tool_execution():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_1",
+                    name="read_file",
+                    arguments={"path": "src/main.py"}
+                )
+            ]
+        ),
+        LLMResponse(
+            content="File inspected.",
+            tool_calls=[]
+        )
+    ])
+
+    registry = FakeToolRegistry()
+    telemetry = ExecutionTelemetry()
+
+    agent = Agent(provider, registry)
+
+    result = agent.run(
+        "Read src/main.py.",
+        telemetry=telemetry
+    )
+
+    assert result == "File inspected."
+
+    assert len(telemetry.llm_requests) == 2
+    assert len(telemetry.tool_calls) == 1
+
+    tool_metric = telemetry.tool_calls[0]
+
+    assert tool_metric.name == "read_file"
+    assert tool_metric.succeeded is True
+    assert tool_metric.error_type is None
+    assert tool_metric.duration_seconds >= 0
+
+    #The second request includes the tool interaction
+    #so its message payload should be larger
+    assert (
+        telemetry.llm_requests[1].context_size_bytes
+        > telemetry.llm_requests[0].context_size_bytes
+    )
+
+def test_records_failed_tool_execution():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_1",
+                    name="read_file",
+                    arguments={"path": "missing.py"}
+                )
+            ]
+        ),
+        LLMResponse(
+            content="The requested file could not be found.",
+            tool_calls=[]
+        )
+    ])
+
+    registry = FakeToolRegistry(should_fail=True)
+    telemetry = ExecutionTelemetry()
+
+    agent = Agent(provider, registry)
+
+    result = agent.run(
+        "Read missing.py.",
+        telemetry=telemetry
+    )
+
+    assert result == "The requested file could not be found."
+
+    assert len(telemetry.tool_calls) == 1
+
+    metric = telemetry.tool_calls[0]
+
+    assert metric.succeeded is False
+    assert metric.error_type == "FileNotFoundError"
+
+def test_records_repeated_tool_calls():
+
+    repeated_call = ToolCall(
+        id="call_1",
+        name="list_directory",
+        arguments={"path": "src/agent"}
+    )
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[repeated_call]
+        ),
+                LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_2",
+                    name="list_directory",
+                    arguments={"path": "src/agent"}
+                )
+            ]
+        ),
+        LLMResponse(
+            content="Inspection complete.",
+            tool_calls=[]
+        )
+    ])
+
+    registry = FakeToolRegistry()
+    telemetry = ExecutionTelemetry()
+
+    agent = Agent(provider, registry)
+
+    result = agent.run(
+        "Inspect src/agent.",
+        telemetry=telemetry
+    )
+
+    assert result == "Inspection complete."
+
+    assert len(telemetry.tool_calls) == 2
+
+    assert telemetry.tool_calls[0].repeated is False
+    assert telemetry.tool_calls[1].repeated is True
+
+def test_records_failed_llm_request_and_reraises_exception():
+
+    provider = FakeLLMProvider([
+        RuntimeError("Simulated provider failure.")
+    ])
+
+    registry = FakeToolRegistry()
+    telemetry = ExecutionTelemetry()
+
+    agent = Agent(provider, registry)
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated provider failure."
+    ):
+        agent.run(
+            "Inspect the repository.",
+            telemetry=telemetry
+        )
+
+    assert len(telemetry.llm_requests) == 1
+
+    metric = telemetry.llm_requests[0]
+
+    assert metric.succeeded is False
+    assert metric.error_type == "RuntimeError"
+    assert metric.requested_tool_calls == 0
+
+def test_agent_works_without_telemetry():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content="Task completed.",
+            tool_calls=[]
+        )
+    ])
+
+    registry = FakeToolRegistry()
+    agent = Agent(provider, registry)
+
+    result = agent.run("Complete a simple task.")
+
+    assert result == "Task completed."
+
+def test_rejects_invalid_telemetry_object():
+
+    provider = FakeLLMProvider([])
+    registry = FakeToolRegistry()
+
+    agent = Agent(provider, registry)
+
+    with pytest.raises(TypeError):
+        agent.run(
+            "Inspect the repository.",
+            telemetry={}
+        )
 
 def test_records_llm_request():
     telemetry = ExecutionTelemetry()
