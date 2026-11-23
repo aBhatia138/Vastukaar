@@ -43,6 +43,87 @@ def create_orchestrator(workspace_root: Path) -> Orchestrator:
 
     return orchestrator
 
+def display_telemetry(telemetry: dict) -> None:
+    """Display execution telemetry for the completed task."""
+
+    print("\nEXECUTION TELEMETRY")
+    print("-" * 55)
+
+    # Overall execution duration
+    total_duration = telemetry.get(
+        "total_duration_seconds", 0.0
+    )
+
+    print("\nOVERALL EXECUTION")
+    print(f"Total duration: {total_duration:.2f} seconds")
+
+    # LLM request metrics
+    print("\nLLM REQUEST METRICS")
+
+    print(
+        f"Total requests: "
+        f"{telemetry.get('llm_request_count', 0)}"
+    )
+
+    print(
+        f"Failed requests: "
+        f"{telemetry.get('failed_llm_request_count', 0)}"
+    )
+
+    print(
+        f"Total LLM latency: "
+        f"{telemetry.get('total_llm_latency_seconds', 0.0):.2f} seconds"
+    )
+
+    print(
+        f"Average LLM latency: "
+        f"{telemetry.get('average_llm_latency_seconds', 0.0):.2f} seconds"
+    )
+
+    # Tool execution metrics
+    print("\nTOOL EXECUTION METRICS")
+
+    print(
+        f"Total tool calls: "
+        f"{telemetry.get('tool_call_count', 0)}"
+    )
+
+    print(
+        f"Failed tool calls: "
+        f"{telemetry.get('failed_tool_call_count', 0)}"
+    )
+
+    print(
+        f"Repeated tool calls: "
+        f"{telemetry.get('repeated_tool_call_count', 0)}"
+    )
+
+    print(
+        f"Total tool execution time: "
+        f"{telemetry.get('total_tool_duration_seconds', 0.0):.2f} seconds"
+    )
+
+    # Context metrics
+    print("\nCONTEXT METRICS")
+
+    print(
+        f"Maximum context size: "
+        f"{telemetry.get('max_context_size_bytes', 0):,} bytes"
+    )
+
+    # Per-tool breakdown
+    print("\nTOOL USAGE BREAKDOWN")
+
+    tool_usage = telemetry.get("tool_calls_by_name", {})
+
+    if tool_usage:
+        for tool_name, count in sorted(tool_usage.items()):
+            print(f"{tool_name}: {count}")
+    else:
+        print("No tool calls recorded.")
+
+    print("-" * 55)
+
 def main():
     print("=" * 55)
     print("                 VASTUKAAR")

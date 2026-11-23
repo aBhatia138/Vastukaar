@@ -156,6 +156,7 @@ class OrchestrationResult:
     plan: TaskPlan
     execution_history: list[dict] = field(default_factory=list)
     message: str = ""
+    telemetry_summary: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not isinstance(self.goal, str) or not self.goal.strip():
@@ -181,6 +182,11 @@ class OrchestrationResult:
         if not isinstance(self.message, str):
             raise TypeError(
                 "message must be a string. "
+            )
+
+        if not isinstance(self.telemetry_summary, dict):
+            raise TypeError(
+                "telemetry_summary must be a dictionary. "
             )
 
     @property

@@ -8,6 +8,7 @@ from src.agent.planner import Planner
 from src.agent.agent import Agent
 from src.agent.execution_context import ExecutionContext
 from src.agent.execution_manager import ExecutionManager
+from src.agent.telemetry import ExecutionTelemetry
 
 class Orchestrator:
     def __init__(
@@ -36,9 +37,11 @@ class Orchestrator:
                 "User request must be a non-empty string. "
             )
 
+        telemetry = ExecutionTelemetry()
+        
         #1. Generate a structured task plan
         plan = self.planner.create_plan(user_request)
-
+        
         #2. Create a fresh execution state      
         execution_manager = ExecutionManager(plan)
 
@@ -101,7 +104,7 @@ class Orchestrator:
             agent_calls += 1
 
             try:
-                agent_result = self.agent.run(step_prompt)
+                agent_result = self.agent.run(step_prompt, telemetry=telemetry)
 
             except Exception as e:
                 #Only the agent invocation is caught here.
@@ -156,12 +159,15 @@ class Orchestrator:
 
             context.current_step_id = None
 
+        telemetry.finish()
+
         return OrchestrationResult(
             goal=plan.goal,
             status=status,
             plan=plan,
             execution_history=list(context.execution_history),
-            message=message
+            message=message,
+            telemetry_summary=telemetry.summary()
         )
 
     @staticmethod

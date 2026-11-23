@@ -27,7 +27,7 @@ class FakeAgent:
         self.responses = list(responses)
         self.calls = []
 
-    def run(self, user_input):
+    def run(self, user_input, telemetry=None):
         self.calls.append(user_input)
 
         if not self.responses:
@@ -192,5 +192,55 @@ def test_orchestrator_reports_total_failure():
     assert result.plan.steps[2].status == StepStatus.FAILED
 
     assert len(result.completed_steps) == 0
+
+def test_multiple_agent_calls_share_telemetry():
+    class FakePlanner:
+        def create_plan(self, user_request):
+            return TaskPlan(
+                goal="Complete the test task.",
+                steps=[
+                    PlanStep(
+                        id=1,
+                        description="First step",
+                        depends_on=[]
+                    ),
+                    PlanStep(
+                        id=2,
+                        description="Second step",
+                        depends_on=[]
+                    )
+                ]
+            )
+
+    class TrackingAgent:
+        def __init__(self):
+            self.telemetry_objects = []
+
+        def run(self, prompt, telemetry=None):
+            self.telemetry_objects.append(telemetry)
+            return "Step completed successfully."
+
+    planner = FakePlanner()
+    agent = TrackingAgent()
+
+    orchestrator = Orchestrator(
+        planner=planner,
+        agent=agent
+    )
+
+    result = orchestrator.run("Complete the test task.")
+
+    # Both steps should have invoked the Agent.
+    assert len(agent.telemetry_objects) == 2
+
+    # Both calls must receive the same telemetry instance.
+    first_telemetry = agent.telemetry_objects[0]
+
+    assert first_telemetry is not None
+    assert agent.telemetry_objects[1] is first_telemetry
+
+    # The result should contain the telemetry summary.
+    assert isinstance(result.telemetry_summary, dict)
+    assert result.telemetry_summary["llm_request_count"] == 0
 
 
