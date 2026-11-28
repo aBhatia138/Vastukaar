@@ -7,6 +7,12 @@ from src.agent.models import (
     StepStatus,
     OrchestrationStatus
 )
+
+from src.agent.results import (
+    ExecutionStatus,
+    VerificationStatus,
+)
+
 from src.agent.orchestrator import Orchestrator, OrchestrationStatus
 
 
@@ -242,5 +248,97 @@ def test_multiple_agent_calls_share_telemetry():
     # The result should contain the telemetry summary.
     assert isinstance(result.telemetry_summary, dict)
     assert result.telemetry_summary["llm_request_count"] == 0
+
+
+def test_orchestrator_records_successful_step_results():
+    planner = FakePlanner(create_plan())
+
+    agent = FakeAgent([
+        "Repository inspected.",
+        "Failing tests identified.",
+        "Dependencies inspected.",
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+
+    result = orchestrator.run("Inspect my repository.")
+
+    assert len(result.step_results) == 3
+
+    for step_result in result.step_results:
+        assert step_result.execution_status == ExecutionStatus.SUCCEEDED
+        assert step_result.verification_status == VerificationStatus.NOT_VERIFIED
+        assert step_result.attempt_number == 1
+        assert step_result.agent_response is not None
+
+
+def test_orchestrator_records_agent_exception():
+    planner = FakePlanner(create_plan())
+
+    agent = FakeAgent([
+        RuntimeError("Repository inspection failed."),
+        "Dependencies inspected successfully.",
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+
+    result = orchestrator.run("Inspect my repository.")
+
+    assert len(result.step_results) == 2
+
+    failed_result = result.step_results[0]
+
+    assert failed_result.step_id == 1
+    assert failed_result.attempt_number == 1
+    assert failed_result.execution_status == ExecutionStatus.FAILED
+    assert failed_result.verification_status == VerificationStatus.NOT_VERIFIED
+    assert "Repository inspection failed." in failed_result.error
+
+
+def test_orchestrator_records_empty_agent_response():
+    planner = FakePlanner(create_plan())
+
+    agent = FakeAgent([
+        "",
+        "Dependencies inspected successfully.",
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+
+    result = orchestrator.run("Inspect my repository.")
+
+    assert len(result.step_results) == 2
+
+    failed_result = result.step_results[0]
+
+    assert failed_result.execution_status == ExecutionStatus.FAILED
+    assert failed_result.error == (
+        "Agent returned an empty or invalid response."
+    )
+
+
+def test_orchestrator_returns_structured_results():
+    planner = FakePlanner(create_plan())
+
+    agent = FakeAgent([
+        "Repository inspected.",
+        "Failing tests identified.",
+        "Dependencies inspected.",
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+
+    result = orchestrator.run("Inspect my repository.")
+
+    assert all(
+        isinstance(item, __import__(
+            "src.agent.results",
+            fromlist=["StepResult"],
+        ).StepResult)
+        for item in result.step_results
+    )
+
+    assert not hasattr(result, "execution_history")
+
 
 
