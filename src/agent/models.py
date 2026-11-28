@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from enum import Enum
+from src.agent.results import StepResult
 
 class OrchestrationStatus(str, Enum):
     COMPLETED = "completed"
@@ -154,7 +155,7 @@ class OrchestrationResult:
     goal: str
     status: OrchestrationStatus
     plan: TaskPlan
-    execution_history: list[dict] = field(default_factory=list)
+    step_results: list[StepResult] = field(default_factory=list)
     message: str = ""
     telemetry_summary: dict = field(default_factory=dict)
 
@@ -174,10 +175,41 @@ class OrchestrationResult:
                 "plan must be a TaskPlan. "
             )
 
-        if not isinstance(self.execution_history, list):
+        if not isinstance(self.step_results, list):
             raise TypeError(
-                "execution_history must be a list. "
+                "step_results must be a list. "
             )
+
+        expected_attempts = {}
+
+        for result in self.step_results:
+            if not isinstance(result, StepResult):
+                raise TypeError(
+                    "Every step result must be a StepResult. "
+                )
+
+
+            if not any(
+                step.id == result.step_id 
+                for step in self.plan.steps
+            ):
+                raise ValueError(
+                    f"Step result references unknown step ID: "
+                    f"{result.step_id}"
+                )
+
+            expected_attempt = (
+                expected_attempts.get(result.step_id, 0) + 1
+            )
+
+            if result.attempt_number != expected_attempt:
+                raise ValueError(
+                    f"Invalid attempt number for step {result.step_id}. "
+                    f"Expected {expected_attempt}, "
+                    f"got {result.attempt_number}"
+                )
+
+            expected_attempts[result.step_id] = expected_attempt
 
         if not isinstance(self.message, str):
             raise TypeError(

@@ -35,7 +35,6 @@ class TestExecutionContextInitialization:
     def test_valid_context(self, context):
         assert context.current_step_id is None
         assert context.observations == []
-        assert context.execution_history == []
         assert context.step_results == []
 
     def test_invalid_user_request(self, plan):
@@ -62,7 +61,7 @@ class TestExecutionContextInitialization:
                 observations="not a list",
             )
 
-    def test_invalid_execution_history(self, plan):
+    def test_invalid_step_results(self, plan):
         with pytest.raises(TypeError):
             ExecutionContext(
                 user_request="Implement a function.",
@@ -167,27 +166,4 @@ class TestStepResults:
             )
 
 
-class TestLegacyExecutionHistory:
 
-    def test_record_execution(self, context):
-        context.record_execution(
-            step_id=1,
-            status="succeeded",
-            result="Function created.",
-        )
-
-        assert context.execution_history == [
-            {
-                "step_id": 1,
-                "status": "succeeded",
-                "result": "Function created.",
-            }
-        ]
-
-    def test_reject_unknown_step(self, context):
-        with pytest.raises(ValueError):
-            context.record_execution(
-                step_id=99,
-                status="succeeded",
-                result="Done.",
-            )
