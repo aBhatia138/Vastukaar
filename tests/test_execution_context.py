@@ -62,11 +62,11 @@ class TestExecutionContextInitialization:
             )
 
     def test_invalid_step_results(self, plan):
-        with pytest.raises(TypeError):
+        with pytest.raises(TypeError, match="step_results must be a list"):
             ExecutionContext(
                 user_request="Implement a function.",
                 plan=plan,
-                execution_history="not a list",
+                step_results="not a list",
             )
 
 
