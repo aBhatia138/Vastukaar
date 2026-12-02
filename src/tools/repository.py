@@ -1,4 +1,4 @@
-
+import tempfile
 from pathlib import Path
 import os
 
@@ -260,3 +260,109 @@ class RepositoryTools:
                             return matches
 
         return matches
+
+    def _resolve_write_path(self, relative_path: str) -> Path:
+        """Resolve a write target while enforcing workspace boundaries."""
+
+        if not isinstance(relative_path, str) or not relative_path.strip():
+            raise ValueError(
+                "relative_path must be a non-empty string."
+            )
+
+        requested_path = Path(relative_path)
+
+        if requested_path.is_absolute() or requested_path.drive:
+            raise PermissionError(
+                "Absolute paths are not permitted."
+            )
+
+        if ".." in requested_path.parts:
+            raise PermissionError(
+                "Parent-directory traversal is not permitted."
+            )
+
+        candidate_path = self.workspace_root / requested_path
+
+        # Reject symlinks in every existing path component.
+        current_path = self.workspace_root
+
+        for part in requested_path.parts:
+            current_path = current_path / part
+
+            if current_path.is_symlink():
+                raise PermissionError(
+                    "Writing through symbolic links is not permitted."
+                )
+
+        target_path = candidate_path.resolve(strict=False)
+
+        try:
+            target_path.relative_to(self.workspace_root)
+
+        except ValueError:
+            raise PermissionError(
+                "Access outside the workspace is not permitted."
+            )
+
+        if target_path == self.workspace_root:
+            raise IsADirectoryError(
+                "The workspace root is a directory, not a file."
+            )
+
+        self._ensure_path_is_accessible(target_path)
+
+        if target_path.exists() and not target_path.is_file():
+            raise IsADirectoryError(
+                f"Not a file: {relative_path}"
+            )
+
+        return target_path
+
+    def write_file(self, relative_path: str, content: str) -> dict:
+        """Create or atomically replace a UTF-8 text file."""
+
+        if not isinstance(content, str):
+            raise TypeError(
+                "content must be a string."
+            )
+
+        file_path = self._resolve_write_path(relative_path)
+
+        parent_directory = file_path.parent
+
+        if not parent_directory.is_dir():
+            raise FileNotFoundError(
+                f"Parent directory does not exist: {relative_path}"
+            )
+
+        temporary_path = None
+
+        try:
+            # Create a unique temporary file in the same directory.
+            file_descriptor, temporary_name = tempfile.mkstemp(
+                prefix=f".{file_path.name}.",
+                suffix=".tmp",
+                dir=parent_directory
+            )
+
+            temporary_path = Path(temporary_name)
+
+            # Write and flush the complete contents.
+            with os.fdopen(file_descriptor, "w", encoding="utf-8") as temporary_file:
+                temporary_file.write(content)
+                temporary_file.flush()
+                os.fsync(temporary_file.fileno())
+
+            # Replace the destination only after writing succeeds.
+            os.replace(temporary_path, file_path)
+
+        finally:
+            # Remove the temporary file if replacement did not happen.
+            if temporary_path is not None and temporary_path.exists():
+                temporary_path.unlink()
+
+        return {
+            "path": file_path.relative_to(self.workspace_root).as_posix(),
+            "bytes_written": len(content.encode("utf-8")),
+            "success": True,
+        }

@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from enum import Enum 
 
 class ExecutionStatus(str, Enum):
-    NOT_ATTEMPTED = "not_attempted"
+    # NOT_ATTEMPTED = "not_attempted"
     SUCCEEDED = "succeeded"
     PARTIAL = "partial"
     FAILED = "failed"
@@ -47,7 +47,7 @@ class EvidenceRecord:
 class StepResult:
     step_id: int 
     attempt_number: int 
-    execution_status: ExecutionStatus = ExecutionStatus.NOT_ATTEMPTED
+    execution_status: ExecutionStatus = ExecutionStatus.UNKNOWN
     verification_status: VerificationStatus = VerificationStatus.NOT_VERIFIED
     agent_response: str | None = None 
     message: str = ""
@@ -113,15 +113,15 @@ class StepResult:
                 "Every evidence item must be an EvidenceRecord. "
             )
 
-        if self.execution_status == ExecutionStatus.NOT_ATTEMPTED:
-            if self.verification_status != VerificationStatus.NOT_VERIFIED:
-                raise ValueError(
-                    "an unattempted step cannot have a verification outcome. "
-                )
+        # if self.execution_status == ExecutionStatus.NOT_ATTEMPTED:
+        #     if self.verification_status != VerificationStatus.NOT_VERIFIED:
+        #         raise ValueError(
+        #             "an unattempted step cannot have a verification outcome. "
+        #         )
 
-    @property
-    def attempted(self) -> bool:
-        return self.execution_status != ExecutionStatus.NOT_ATTEMPTED
+    # @property
+    # def attempted(self) -> bool:
+    #     return self.execution_status != ExecutionStatus.NOT_ATTEMPTED
 
     @property
     def verified(self) -> bool:

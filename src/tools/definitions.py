@@ -95,8 +95,48 @@ SEARCH_FILES_TOOL = {
     }
 }
 
+WRITE_FILE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "write_file",
+        "description": (
+            "Create or overwrite a text file inside the "
+            "repository workspace. Use this tool to implement "
+            "or modify source code and other project files. "
+            "The path must be relative to the repository root. "
+            "Do not use this tool to access files outside the "
+            "workspace or sensitive files."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "relative_path": {
+                    "type": "string",
+                    "description": (
+                        "Path of the file relative to the "
+                        "repository root. "
+                    )
+                },
+                "content": {
+                    "type": "string",
+                    "description": (
+                        "Complete text content to write "
+                        "to the file. "
+                    )
+                }
+            },
+            "required": [
+                "relative_path",
+                "content"
+            ],
+            "additionalProperties": False 
+        }
+    }
+}
+
 TOOLS = [
     LIST_DIRECTORY_TOOL,
     READ_FILE_TOOL,
-    SEARCH_FILES_TOOL
+    SEARCH_FILES_TOOL,
+    WRITE_FILE_TOOL
 ]

@@ -1,5 +1,4 @@
 from jsonschema import validate
-from jsonschema.exceptions import ValidationError
 
 from src.tools.definitions import TOOLS
 from src.tools.repository import RepositoryTools
@@ -13,7 +12,8 @@ class ToolRegistry:
         self._tool_functions = {
             "list_directory": repository_tools.list_directory,
             "read_file": repository_tools.read_file,
-            "search_files": repository_tools.search_files
+            "search_files": repository_tools.search_files,
+            "write_file": repository_tools.write_file
         }
 
         #Map the tool names to their json schema definitions
