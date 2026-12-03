@@ -1,4 +1,4 @@
-from src.agent.models import TaskPlan, PlanStep, StepStatus
+from src.agent.models import TaskPlan, StepStatus
 
 class ExecutionManager:
     def __init__(self, plan: TaskPlan):
@@ -10,6 +10,11 @@ class ExecutionManager:
         self.plan = plan
 
     def get_step(self, step_id: int):
+        if isinstance(step_id, bool) or not isinstance(step_id, int):
+            raise TypeError(
+                "step_id must be an integer. "
+            )
+        
         for step in self.plan.steps:
             if step.id == step_id:
                 return step
@@ -41,7 +46,7 @@ class ExecutionManager:
         if step.status != StepStatus.PENDING:
             raise ValueError(
                 f"Cannot start step {step_id}: "
-                f"Currrent status is {step.status.value}."
+                f"Current status is {step.status.value}."
             )
 
         ready_step_ids = {
@@ -92,5 +97,17 @@ class ExecutionManager:
     def is_complete(self):
         return all(
             step.status == StepStatus.COMPLETED
+            for step in self.plan.steps
+        )
+
+    def is_terminal(self):
+        terminal_statuses = {
+            StepStatus.COMPLETED,
+            StepStatus.FAILED,
+            StepStatus.BLOCKED
+        }
+
+        return all(
+            step.status in terminal_statuses
             for step in self.plan.steps
         )

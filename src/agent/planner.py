@@ -1,10 +1,14 @@
 import json
+from time import perf_counter
 
 from jsonschema import validate
 from jsonschema.exceptions import ValidationError
 
 from src.agent.models import PlanStep, TaskPlan
+from src.agent.telemetry import ExecutionTelemetry
 from src.llm.base import LLMProvider
+from src.llm.models import LLMResponse 
+
 
 PLAN_SCHEMA = {
     "type": "object",
@@ -98,7 +102,7 @@ Do not include additional fields.
 """
 
 class PlanGenerationError(Exception):
-    #Raised when the LLM cannot produce a usable plan.
+    #Raised when the LLM cannot produce a usable plan
     pass
 
 class InvalidPlanError(Exception):
@@ -110,10 +114,16 @@ class Planner:
     def __init__(self, llm_provider: LLMProvider):
         self.llm_provider = llm_provider
 
-    def create_plan(self, user_request: str):
+    def create_plan(self, user_request: str, 
+                    telemetry: ExecutionTelemetry | None = None):
         if not isinstance(user_request, str) or not user_request.strip():
             raise ValueError(
                 "User request must be a non-empty string. "
+            )
+
+        if telemetry is not None and not isinstance(telemetry, ExecutionTelemetry):
+            raise TypeError(
+                "telemetry must be an ExecutionTelemetry instance or None. "
             )
 
         messages = [
@@ -127,7 +137,52 @@ class Planner:
             }
         ]
 
-        response = self.llm_provider.generate(messages=messages)
+        context_size_bytes = len(
+            json.dumps(
+                messages,
+                ensure_ascii=False
+            ).encode("utf-8")
+        )
+
+        started_at = perf_counter()
+
+        try:
+            response = self.llm_provider.generate(messages=messages)
+
+        except Exception as exc:
+            latency_seconds = perf_counter() - started_at
+
+            if telemetry is not None:
+                telemetry.record_llm_request(
+                    iteration=1,
+                    latency_seconds=latency_seconds,
+                    context_size_bytes=context_size_bytes,
+                    requested_tool_calls=0,
+                    succeeded=False,
+                    error_type=type(exc).__name__,
+                    component="planner",
+                    step_id=None
+                )
+
+            raise
+
+        if not isinstance(response, LLMResponse):
+            raise PlanGenerationError(
+                "The planning provider returned an invalid reponse object. "
+            )
+
+        latency_seconds = perf_counter() - started_at
+
+        if telemetry is not None:
+            telemetry.record_llm_request(
+                iteration=1,
+                latency_seconds=latency_seconds,
+                context_size_bytes=context_size_bytes,
+                requested_tool_calls=0,
+                succeeded=True,
+                component="planner",
+                step_id=None
+            )
 
         if response.tool_calls:
             raise PlanGenerationError(

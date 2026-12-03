@@ -445,3 +445,60 @@ def test_rejects_invalid_tool_arguments():
             duration_seconds=0.1,
             succeeded=True
         )
+
+def test_records_llm_component_and_step_id():
+    telemetry = ExecutionTelemetry()
+
+    telemetry.record_llm_request(
+        iteration=1,
+        latency_seconds=1.5,
+        context_size_bytes=1000,
+        requested_tool_calls=0,
+        component="agent",
+        step_id=2
+    )
+
+    metric = telemetry.llm_requests[0]
+
+    assert metric.component == "agent"
+    assert metric.step_id == 2 
+
+def test_llm_request_defaults_to_agent_component():
+    telemetry = ExecutionTelemetry()
+
+    telemetry.record_llm_request(
+        iteration=1,
+        latency_seconds=1.0,
+        context_size_bytes=100,
+        requested_tool_calls=0
+    )
+
+    metric = telemetry.llm_requests[0]
+
+    assert metric.component == "agent"
+    assert metric.step_id is None
+
+def test_rejects_invalid_llm_component():
+    telemetry = ExecutionTelemetry()
+
+    with pytest.raises(ValueError):
+        telemetry.record_llm_request(
+            iteration=1,
+            latency_seconds=1.0,
+            context_size_bytes=100,
+            requested_tool_calls=0,
+            component=" "
+        )
+
+
+def test_rejects_invalid_step_id():
+    telemetry = ExecutionTelemetry()
+
+    with pytest.raises(ValueError):
+        telemetry.record_llm_request(
+            iteration=1,
+            latency_seconds=1.0,
+            context_size_bytes=100,
+            requested_tool_calls=0,
+            step_id=True
+        )

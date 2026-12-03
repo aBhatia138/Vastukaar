@@ -177,3 +177,24 @@ def test_cannot_fail_step_that_is_not_in_progress():
 
     with pytest.raises(ValueError):
         manager.fail_step(1)
+
+@pytest.mark.parametrize("step_id", [True, False, "1", 1.5])
+def test_get_step_rejects_invalid_step_id_types(step_id):
+    manager = ExecutionManager(create_plan())
+
+    with pytest.raises(TypeError, match="step_id must be an integer"):
+        manager.get_step(step_id)
+
+def test_plan_is_not_terminal_while_steps_are_pending():
+    manager = ExecutionManager(create_plan())
+
+    assert manager.is_terminal() is False
+
+def test_plan_is_terminal_after_failure_blocks_dependents():
+    manager = ExecutionManager(create_plan())
+
+    manager.start_step(1)
+    manager.fail_step(1)
+
+    assert manager.is_complete() is False
+    assert manager.is_terminal() is True

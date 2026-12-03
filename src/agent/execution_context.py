@@ -27,8 +27,9 @@ class ExecutionContext:
         if not isinstance(self.observations, list):
             raise TypeError("observations must be a list.")
 
-        if not all(isinstance(item, str) for item in self.observations):
-            raise TypeError("Every observation must be a string.")
+        if not all(isinstance(item, str) and item.strip() 
+                   for item in self.observations):
+            raise ValueError("Every observation must be a string.")
 
         if not isinstance(self.step_results, list):
             raise TypeError("step_results must be a list.")

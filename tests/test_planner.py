@@ -219,3 +219,90 @@ def test_planner_rejects_circular_dependencies():
 
     with pytest.raises(InvalidPlanError):
         planner.create_plan("Implement a calculator")
+
+from src.agent.telemetry import ExecutionTelemetry
+
+
+def test_planner_records_successful_llm_request():
+    planner, _ = create_planner(
+        json.dumps({
+            "goal": "Implement calculator",
+            "steps": [
+                {
+                    "id": 1,
+                    "description": "Inspect repository",
+                    "depends_on": []
+                }
+            ]
+        })
+    )
+
+    telemetry = ExecutionTelemetry()
+
+    planner.create_plan(
+        "Implement calculator",
+        telemetry=telemetry
+    )
+
+    metric = telemetry.llm_requests[0]
+
+    assert metric.component == "planner"
+    assert metric.step_id is None
+    assert metric.iteration == 1
+    assert metric.succeeded is True
+    assert metric.requested_tool_calls == 0
+    assert metric.context_size_bytes > 0
+
+
+def test_planner_records_provider_failure():
+    class FailingProvider:
+        def generate(self, messages, tools=None):
+            raise RuntimeError("Provider unavailable")
+
+    planner = Planner(FailingProvider())
+    telemetry = ExecutionTelemetry()
+
+    with pytest.raises(RuntimeError):
+        planner.create_plan(
+            "Implement calculator",
+            telemetry=telemetry
+        )
+
+    metric = telemetry.llm_requests[0]
+
+    assert metric.component == "planner"
+    assert metric.succeeded is False
+    assert metric.error_type == "RuntimeError"
+
+
+def test_invalid_plan_still_records_successful_provider_request():
+    planner, _ = create_planner("Invalid JSON")
+    telemetry = ExecutionTelemetry()
+
+    with pytest.raises(PlanGenerationError):
+        planner.create_plan(
+            "Implement calculator",
+            telemetry=telemetry
+        )
+
+    assert len(telemetry.llm_requests) == 1
+    assert telemetry.llm_requests[0].succeeded is True
+
+
+def test_planner_works_without_telemetry():
+    planner, _ = create_planner(
+        json.dumps({
+            "goal": "Implement calculator",
+            "steps": [
+                {
+                    "id": 1,
+                    "description": "Inspect repository",
+                    "depends_on": []
+                }
+            ]
+        })
+    )
+
+    plan = planner.create_plan("Implement calculator")
+
+    assert plan.goal == "Implement calculator"

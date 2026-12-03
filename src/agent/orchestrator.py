@@ -47,148 +47,151 @@ class Orchestrator:
 
         telemetry = ExecutionTelemetry()
 
-        # 1. Generate a structured task plan.
-        plan = self.planner.create_plan(user_request)
+        try:
 
-        # 2. Create fresh execution state.
-        execution_manager = ExecutionManager(plan)
+            # 1. Generate a structured task plan.
+            plan = self.planner.create_plan(user_request, telemetry=telemetry)
 
-        context = ExecutionContext(
-            user_request=user_request,
-            plan=plan,
-        )
+            # 2. Create fresh execution state.
+            execution_manager = ExecutionManager(plan)
 
-        agent_calls = 0
+            context = ExecutionContext(
+                user_request=user_request,
+                plan=plan,
+            )
 
-        # 3. Execute eligible steps until a terminal state
-        #    or the agent-call budget is exhausted.
-        while True:
+            agent_calls = 0
 
-            ready_steps = execution_manager.get_ready_steps()
+            # 3. Execute eligible steps until a terminal state
+            #    or the agent-call budget is exhausted.
+            while True:
 
-            if not ready_steps:
-                pending_steps = [
-                    step for step in plan.steps
-                    if step.status == StepStatus.PENDING
-                ]
+                ready_steps = execution_manager.get_ready_steps()
 
-                if pending_steps:
-                    status = OrchestrationStatus.STALLED
+                if not ready_steps:
+                    pending_steps = [
+                        step for step in plan.steps
+                        if step.status == StepStatus.PENDING
+                    ]
+
+                    if pending_steps:
+                        status = OrchestrationStatus.STALLED
+                        message = (
+                            "Execution stalled: Pending steps remain, "
+                            "but no steps are currently eligible."
+                        )
+                    else:
+                        status, message = self._determine_final_status(plan)
+
+                    break
+
+                if agent_calls >= self.max_agent_calls:
+                    status = OrchestrationStatus.BUDGET_EXHAUSTED
                     message = (
-                        "Execution stalled: Pending steps remain, "
-                        "but no steps are currently eligible."
+                        f"Execution stopped after reaching the maximum of "
+                        f"{self.max_agent_calls} agent calls."
                     )
-                else:
-                    status, message = self._determine_final_status(plan)
+                    break
 
-                break
+                # Execute one ready step at a time.
+                step = ready_steps[0]
 
-            if agent_calls >= self.max_agent_calls:
-                status = OrchestrationStatus.BUDGET_EXHAUSTED
-                message = (
-                    f"Execution stopped after reaching the maximum of "
-                    f"{self.max_agent_calls} agent calls."
-                )
-                break
+                execution_manager.start_step(step.id)
+                context.current_step_id = step.id
 
-            # Execute one ready step at a time.
-            step = ready_steps[0]
-
-            execution_manager.start_step(step.id)
-            context.current_step_id = step.id
-
-            # Determine the attempt number for this particular step.
-            attempt_number = (
-                len(context.get_step_results(step.id)) + 1
-            )
-
-            # Construct a prompt using previously accumulated context.
-            step_prompt = self._build_step_prompt(
-                context=context,
-                step=step,
-            )
-
-            agent_calls += 1
-
-            try:
-                agent_response = self.agent.run(
-                    step_prompt,
-                    telemetry=telemetry,
+                # Determine the attempt number for this particular step.
+                attempt_number = (
+                    len(context.get_step_results(step.id)) + 1
                 )
 
-            except Exception as exc:
-                error_message = (
-                    f"Agent execution failed: "
-                    f"{type(exc).__name__}: {exc}"
+                # Construct a prompt using previously accumulated context.
+                step_prompt = self._build_step_prompt(
+                    context=context,
+                    step=step,
                 )
 
-                # Record the failed execution attempt.
+                agent_calls += 1
+
+                try:
+                    agent_response = self.agent.run(
+                        step_prompt,
+                        telemetry=telemetry,
+                    )
+
+                except Exception as exc:
+                    error_message = (
+                        f"Agent execution failed: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+
+                    # Record the failed execution attempt.
+                    result = StepResult(
+                        step_id=step.id,
+                        attempt_number=attempt_number,
+                        execution_status=ExecutionStatus.FAILED,
+                        verification_status=VerificationStatus.NOT_VERIFIED,
+                        message=error_message,
+                        error=error_message,
+                    )
+
+                    context.record_step_result(result)
+
+                    execution_manager.fail_step(step.id)
+                    context.current_step_id = None
+
+                    continue
+
+                # A usable response is required to complete this step.
+                if (
+                    not isinstance(agent_response, str)
+                    or not agent_response.strip()
+                ):
+                    error_message = (
+                        "Agent returned an empty or invalid response."
+                    )
+
+                    result = StepResult(
+                        step_id=step.id,
+                        attempt_number=attempt_number,
+                        execution_status=ExecutionStatus.FAILED,
+                        verification_status=VerificationStatus.NOT_VERIFIED,
+                        message=error_message,
+                        error=error_message,
+                    )
+
+                    context.record_step_result(result)
+
+                    execution_manager.fail_step(step.id)
+                    context.current_step_id = None
+
+                    continue
+
+                # Record the successful Agent invocation.
+                # Verification is deliberately still pending.
                 result = StepResult(
                     step_id=step.id,
                     attempt_number=attempt_number,
-                    execution_status=ExecutionStatus.FAILED,
+                    execution_status=ExecutionStatus.SUCCEEDED,
                     verification_status=VerificationStatus.NOT_VERIFIED,
-                    message=error_message,
-                    error=error_message,
+                    agent_response=agent_response,
+                    message="Agent returned a non-empty response.",
                 )
 
                 context.record_step_result(result)
 
-                execution_manager.fail_step(step.id)
-                context.current_step_id = None
+                # Preserve the existing plan lifecycle behaviour.
+                execution_manager.complete_step(step.id)
 
-                continue
-
-            # A usable response is required to complete this step.
-            if (
-                not isinstance(agent_response, str)
-                or not agent_response.strip()
-            ):
-                error_message = (
-                    "Agent returned an empty or invalid response."
+                # Preserve the result for subsequent steps.
+                context.add_observation(
+                    f"Agent-reported result for step {step.id} "
+                    f"({step.description}): {agent_response}"
                 )
 
-                result = StepResult(
-                    step_id=step.id,
-                    attempt_number=attempt_number,
-                    execution_status=ExecutionStatus.FAILED,
-                    verification_status=VerificationStatus.NOT_VERIFIED,
-                    message=error_message,
-                    error=error_message,
-                )
-
-                context.record_step_result(result)
-
-                execution_manager.fail_step(step.id)
                 context.current_step_id = None
 
-                continue
-
-            # Record the successful Agent invocation.
-            # Verification is deliberately still pending.
-            result = StepResult(
-                step_id=step.id,
-                attempt_number=attempt_number,
-                execution_status=ExecutionStatus.SUCCEEDED,
-                verification_status=VerificationStatus.NOT_VERIFIED,
-                agent_response=agent_response,
-                message="Agent returned a non-empty response.",
-            )
-
-            context.record_step_result(result)
-
-            # Preserve the existing plan lifecycle behaviour.
-            execution_manager.complete_step(step.id)
-
-            # Preserve the result for subsequent steps.
-            context.add_observation(
-                f"Agent-reported result for step {step.id} "
-                f"({step.description}): {agent_response}"
-            )
-
-            context.current_step_id = None
-
-        telemetry.finish()
+        finally:
+            telemetry.finish()
 
         return OrchestrationResult(
             goal=plan.goal,
@@ -291,19 +294,25 @@ class Orchestrator:
             )
         ]
 
-        if not failed_or_blocked:
+        if len(completed) == len(plan.steps):
             return (
                 OrchestrationStatus.COMPLETED,
-                "All plan steps completed.",
+                "All plan steps completed. "
             )
 
-        if completed:
+        if completed and failed_or_blocked:
             return (
                 OrchestrationStatus.PARTIAL_FAILURE,
                 "Some steps completed, but others failed or were blocked.",
             )
 
+        if failed_or_blocked:
+            return (
+                OrchestrationStatus.FAILED,
+                "The task could not be completed. "
+            )
+
         return (
-            OrchestrationStatus.FAILED,
-            "The task could not be completed.",
+            OrchestrationStatus.STALLED,
+            "Execution stopped with unfinished plan steps. ",
         )

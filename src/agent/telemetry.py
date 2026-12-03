@@ -12,6 +12,8 @@ class LLMRequestMetric:
     requested_tool_calls: int 
     succeeded: bool 
     error_type: str | None 
+    component: str = "agent"
+    step_id: int | None = None 
 
 @dataclass(frozen=True)
 class ToolCallMetric:
@@ -38,7 +40,7 @@ class ExecutionTelemetry:
         repr=False
     )
 
-    _tool_call_fingerprints: dict[str, str] = field(
+    _tool_call_fingerprints: dict[str, int] = field(
         default_factory=dict,
         init=False,
         repr=False
@@ -51,7 +53,9 @@ class ExecutionTelemetry:
             context_size_bytes: int,
             requested_tool_calls: int,
             succeeded: bool = True,
-            error_type: str | None = None
+            error_type: str | None = None,
+            component: str = "agent",
+            step_id: int | None = None 
     ) -> None:
         if (
             not isinstance(iteration, int)
@@ -100,6 +104,20 @@ class ExecutionTelemetry:
                 "error_type must be a string or None. "
             )
 
+        if not isinstance(component, str) or not component.strip():
+            raise ValueError(
+                "component must be a non-empty string. "
+            )
+
+        if step_id is not None and (
+            not isinstance(step_id, int)
+            or isinstance(step_id, bool)
+            or step_id < 1
+        ):
+            raise ValueError(
+                "step_id must be a positive integer or None. "
+            )
+
         self.llm_requests.append(
             LLMRequestMetric(
                 iteration=iteration,
@@ -107,7 +125,9 @@ class ExecutionTelemetry:
                 context_size_bytes=context_size_bytes,
                 requested_tool_calls=requested_tool_calls,
                 succeeded=succeeded,
-                error_type=error_type
+                error_type=error_type,
+                component=component,
+                step_id=step_id
             )
         )
 

@@ -22,7 +22,7 @@ class FakePlanner:
         self.plan = plan
         self.calls = []
 
-    def create_plan(self, user_request):
+    def create_plan(self, user_request, telemetry=None):
         self.calls.append(user_request)
         return self.plan
 
@@ -201,7 +201,7 @@ def test_orchestrator_reports_total_failure():
 
 def test_multiple_agent_calls_share_telemetry():
     class FakePlanner:
-        def create_plan(self, user_request):
+        def create_plan(self, user_request, telemetry=None):
             return TaskPlan(
                 goal="Complete the test task.",
                 steps=[
@@ -340,5 +340,88 @@ def test_orchestrator_returns_structured_results():
 
     assert not hasattr(result, "execution_history")
 
+def test_final_status_requires_all_steps_completed():
+    plan = create_plan()
+
+    plan.steps[0].status = StepStatus.COMPLETED
+    plan.steps[1].status = StepStatus.COMPLETED
+    plan.steps[2].status = StepStatus.PENDING
+
+    status, message = Orchestrator._determine_final_status(plan)
+
+    assert status == OrchestrationStatus.STALLED
+    assert "unfinished" in message.lower()
 
 
+def test_final_status_is_stalled_for_in_progress_step():
+    plan = create_plan()
+
+    plan.steps[0].status = StepStatus.COMPLETED
+    plan.steps[1].status = StepStatus.IN_PROGRESS
+
+    status, _ = Orchestrator._determine_final_status(plan)
+
+    assert status == OrchestrationStatus.STALLED
+
+
+def test_final_status_is_completed_only_when_every_step_completed():
+    plan = create_plan()
+
+    for step in plan.steps:
+        step.status = StepStatus.COMPLETED
+
+    status, message = Orchestrator._determine_final_status(plan)
+
+    assert status == OrchestrationStatus.COMPLETED
+    assert message == "All plan steps completed. "
+
+
+def test_planner_exception_propagates():
+    class FailingPlanner:
+        def create_plan(self, user_request, telemetry=None):
+            raise RuntimeError("Planning failed.")
+
+    planner = FailingPlanner()
+    agent = FakeAgent([])
+
+    orchestrator = Orchestrator(planner, agent)
+
+    with pytest.raises(RuntimeError, match="Planning failed."):
+        orchestrator.run("Inspect my repository.")
+
+def test_telemetry_is_finalized_when_planner_fails(monkeypatch):
+    from src.agent import orchestrator as orchestrator_module
+
+    original_telemetry = orchestrator_module.ExecutionTelemetry
+    telemetry_instances = []
+
+    class TrackingTelemetry(original_telemetry):
+        def __init__(self):
+            super().__init__()
+            self.finish_called = False
+            telemetry_instances.append(self)
+
+        def finish(self):
+            self.finish_called = True
+            super().finish()
+
+    monkeypatch.setattr(
+        orchestrator_module,
+        "ExecutionTelemetry",
+        TrackingTelemetry,
+    )
+
+    class FailingPlanner:
+        def create_plan(self, user_request, telemetry=None):
+            raise RuntimeError("Planning failed.")
+
+    orchestrator = Orchestrator(
+        planner=FailingPlanner(),
+        agent=FakeAgent([]),
+    )
+
+    with pytest.raises(RuntimeError, match="Planning failed."):
+        orchestrator.run("Inspect my repository.")
+
+    assert len(telemetry_instances) == 1
+    assert telemetry_instances[0].finish_called is True
