@@ -126,7 +126,7 @@ class TestStepResult:
             attempt_number=1
         )
 
-        assert result.execution_status == ExecutionStatus.NOT_ATTEMPTED
+        assert result.execution_status == ExecutionStatus.UNKNOWN
         assert result.verification_status == VerificationStatus.NOT_VERIFIED
         assert result.agent_response is None
         assert result.message == ""
@@ -259,25 +259,6 @@ class TestStepResult:
 class TestStepResultProperties:
 
     @pytest.mark.parametrize(
-        "execution_status, expected",
-        [
-            (ExecutionStatus.NOT_ATTEMPTED, False),
-            (ExecutionStatus.SUCCEEDED, True),
-            (ExecutionStatus.PARTIAL, True),
-            (ExecutionStatus.FAILED, True),
-            (ExecutionStatus.UNKNOWN, True)
-        ]
-    )
-    def test_attempted_property(self, execution_status, expected):
-        result = StepResult(
-            step_id=1,
-            attempt_number=1,
-            execution_status=execution_status
-        )
-
-        assert result.attempted is expected
-
-    @pytest.mark.parametrize(
         "verification_status, expected",
         [
             (VerificationStatus.NOT_VERIFIED, False),
@@ -286,6 +267,7 @@ class TestStepResultProperties:
             (VerificationStatus.INCONCLUSIVE, False)
         ]
     )
+
     def test_verified_property(self, verification_status, expected):
         result = StepResult(
             step_id=1,
@@ -303,26 +285,6 @@ class TestStepResultProperties:
 
 class TestStepResultInvariants:
 
-    @pytest.mark.parametrize(
-        "verification_status",
-        [
-            VerificationStatus.VERIFIED,
-            VerificationStatus.FAILED,
-            VerificationStatus.INCONCLUSIVE
-        ]
-    )
-    def test_unattempted_step_cannot_have_verification_outcome(
-        self,
-        verification_status
-    ):
-        with pytest.raises(ValueError):
-            StepResult(
-                step_id=1,
-                attempt_number=1,
-                execution_status=ExecutionStatus.NOT_ATTEMPTED,
-                verification_status=verification_status
-            )
-
     def test_execution_can_succeed_while_verification_fails(self):
         result = StepResult(
             step_id=1,
@@ -332,8 +294,8 @@ class TestStepResultInvariants:
             message="File modification succeeded, but tests failed."
         )
 
-        assert result.attempted is True
         assert result.verified is False
+        assert result.execution_status == ExecutionStatus.SUCCEEDED
 
     def test_execution_can_succeed_with_inconclusive_verification(self):
         result = StepResult(
@@ -343,7 +305,7 @@ class TestStepResultInvariants:
             verification_status=VerificationStatus.INCONCLUSIVE
         )
 
-        assert result.attempted is True
+        assert result.execution_status == ExecutionStatus.SUCCEEDED
         assert result.verified is False
 
     def test_multiple_attempts_are_distinguishable(self):
