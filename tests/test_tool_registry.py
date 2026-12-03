@@ -94,3 +94,37 @@ def test_registry_rejects_non_string_tool_name(tool_registry: ToolRegistry):
             123,
             {}
         )
+
+def test_registry_execute_write_file(tool_registry):
+    result = tool_registry.execute_tool(
+        "write_file",
+        {
+            "relative_path": "new_file.py",
+            "content": "print('Hello from Vastukaar')"
+        }
+    )
+
+    assert result["success"] is True 
+    assert result["path"] == "new_file.py"
+    assert result["bytes_written"] == len("print('Hello from Vastukaar')"
+                                          .encode("utf-8"))
+
+    written_content = tool_registry.execute_tool(
+        "read_file",
+        {"relative_path": "new_file.py"}
+    )
+
+    assert written_content == "print('Hello from Vastukaar')"
+
+def test_registry_rejects_missing_write_file_arguments(tool_registry):
+    with pytest.raises(ValidationError):
+        tool_registry.execute_tool(
+            "write_file",
+            {
+                "relative_path": "new_file.py",
+                "content": "print('Hello')",
+                "force": True 
+            }
+        )
+
+
