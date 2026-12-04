@@ -24,6 +24,10 @@ def tool_registry(tmp_path):
 
     return ToolRegistry(repository_tools)
 
+@pytest.fixture
+def repository_tools(tmp_path):
+    return RepositoryTools(str(tmp_path))
+
 def test_registry_executes_list_directory(tool_registry: ToolRegistry):
     result = tool_registry.execute_tool(
         "list_directory",
@@ -128,10 +132,6 @@ def test_registry_rejects_missing_write_file_arguments(tool_registry):
         )
 
 class TestInventoryWorkspace:
-
-    @pytest.fixture
-    def repository_tools(tmp_path):
-        return RepositoryTools(str(tmp_path))
 
     def test_inventory_workspace_is_registered(
             self,
