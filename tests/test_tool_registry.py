@@ -127,4 +127,61 @@ def test_registry_rejects_missing_write_file_arguments(tool_registry):
             }
         )
 
+class TestInventoryWorkspace:
+
+    @pytest.fixture
+    def repository_tools(tmp_path):
+        return RepositoryTools(str(tmp_path))
+
+    def test_inventory_workspace_is_registered(
+            self,
+            repository_tools
+    ):
+        registry = ToolRegistry(repository_tools)
+
+        assert "inventory_workspace" in registry._tool_functions
+        assert "inventory_workspace" in registry._tool_schemas
+
+    def test_inventory_workspace_executes_successfully(self, tmp_path):
+        (tmp_path / "README.md").write_text(
+            "Vastukaar test workspace",
+            encoding="utf-8"
+        )
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "main.py").write_text(
+            "print('Hello')",
+            encoding="utf-8"
+        )
+
+        repository_tools = RepositoryTools(str(tmp_path))
+        registry = ToolRegistry(repository_tools)
+
+        result = registry.execute_tool(
+            tool_name="inventory_workspace",
+            arguments={}
+        )
+
+        assert result["files"] == ["README.md", "src/main.py"]
+        assert result["directories"] == ["src"]
+        assert result["file_count"] == 2
+        assert result["subdirectory_count"] == 1
+        assert result["directory_count"] == 2
+        assert result["total_entries"] == 4
+        assert result["complete"] is True
+        assert result["errors"] == []
+
+    def test_inventory_workspace_rejects_unexpected_arguments(
+            self,
+            repository_tools
+    ):
+        registry = ToolRegistry(repository_tools)
+
+        with pytest.raises(ValidationError):
+            registry.execute_tool(
+                tool_name="inventory_workspace",
+                arguments={
+                    "relative_path": "."
+                }
+            )
+
 

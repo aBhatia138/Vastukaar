@@ -13,7 +13,8 @@ class ToolRegistry:
             "list_directory": repository_tools.list_directory,
             "read_file": repository_tools.read_file,
             "search_files": repository_tools.search_files,
-            "write_file": repository_tools.write_file
+            "write_file": repository_tools.write_file,
+            "inventory_workspace": repository_tools.inventory_workspace
         }
 
         #Map the tool names to their json schema definitions

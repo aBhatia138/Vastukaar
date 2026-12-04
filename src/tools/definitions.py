@@ -134,7 +134,7 @@ WRITE_FILE_TOOL = {
     }
 }
 
-INVENTORY_TOOL = {
+INVENTORY_WORKSPACE_TOOL = {
     "type": "function",
     "function": {
         "name": "inventory_workspace",
@@ -144,8 +144,16 @@ INVENTORY_TOOL = {
             "exact counts, encountered symbolic links, and "
             "traversal errors. The workspace root is included "
             "in directory_count. Excluded drectories and "
-            "sensitive files "
-        )
+            "sensitive files are omitted. Use this tool when "
+            "an exact workspace inventory or file count is needed. "
+            "Check the complete field before describing the "
+            "inventory as compolete. "
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False 
+        }
     }
 }
 
@@ -153,5 +161,6 @@ TOOLS = [
     LIST_DIRECTORY_TOOL,
     READ_FILE_TOOL,
     SEARCH_FILES_TOOL,
-    WRITE_FILE_TOOL
+    WRITE_FILE_TOOL,
+    INVENTORY_WORKSPACE_TOOL
 ]
