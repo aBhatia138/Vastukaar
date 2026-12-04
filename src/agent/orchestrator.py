@@ -297,7 +297,8 @@ class Orchestrator:
         if len(completed) == len(plan.steps):
             return (
                 OrchestrationStatus.COMPLETED,
-                "All plan steps completed. "
+                "All plan steps were executed successfully. "
+                "Independent verification has not yet been performed. "
             )
 
         if completed and failed_or_blocked:

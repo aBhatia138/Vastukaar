@@ -1,6 +1,6 @@
 import pytest
 
-from src.tools.repository import RepositoryTools
+from src.tools.repository import RepositoryTools, EXCLUDED_DIRECTORIES
 
 @pytest.fixture
 def repository_tools(tmp_path):
@@ -392,3 +392,299 @@ def test_reject_symlink_pointing_outside_workspace(
         )
 
     assert outside_file.read_text(encoding="utf-8") == "original content"
+
+
+def test_list_directory_excludes_sensitive_files(tmp_path):
+    (tmp_path / ".env").write_text(
+        "SECRET=value",
+        encoding="utf-8"
+    )
+    (tmp_path / "main.py").write_text(
+        "print('Hello')",
+        encoding="utf-8"
+    )
+
+    tools = RepositoryTools(str(tmp_path))
+
+    results = tools.list_directory()
+
+    names = {entry["name"] for entry in results}
+
+    assert names == {"main.py"}
+
+
+def test_list_directory_returns_deterministic_order(tmp_path):
+    for filename in ["zebra.py", "alpha.py", "middle.py"]:
+        (tmp_path / filename).write_text(
+            "test",
+            encoding="utf-8"
+        )
+
+    tools = RepositoryTools(str(tmp_path))
+
+    results = tools.list_directory()
+
+    names = [entry["name"] for entry in results]
+
+    assert names == sorted(names)
+
+
+def test_read_file_rejects_excluded_directory(tmp_path):
+    venv = tmp_path / ".venv"
+    venv.mkdir()
+
+    (venv / "config.py").write_text(
+        "restricted",
+        encoding="utf-8"
+    )
+
+    tools = RepositoryTools(str(tmp_path))
+
+    with pytest.raises(PermissionError):
+        tools.read_file(".venv/config.py")
+
+
+def test_read_file_rejects_files_larger_than_limit(tmp_path):
+    large_file = tmp_path / "large.txt"
+
+    large_file.write_text(
+        "A" * 1_000_001,
+        encoding="utf-8"
+    )
+
+    tools = RepositoryTools(str(tmp_path))
+
+    with pytest.raises(ValueError):
+        tools.read_file("large.txt")
+
+
+def test_search_files_skips_binary_files(tmp_path):
+    binary_file = tmp_path / "binary.dat"
+
+    binary_file.write_bytes(
+        b"target\x00binary content"
+    )
+
+    tools = RepositoryTools(str(tmp_path))
+
+    results = tools.search_files("target")
+
+    assert results == []
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "private.key",
+        "certificate.p12",
+        "certificate.pfx",
+    ]
+)
+def test_search_files_excludes_sensitive_extensions(
+    tmp_path,
+    filename
+):
+    sensitive_file = tmp_path / filename
+
+    sensitive_file.write_text(
+        "sensitive target content",
+        encoding="utf-8"
+    )
+
+    tools = RepositoryTools(str(tmp_path))
+
+    results = tools.search_files("target")
+
+    assert results == []
+
+
+class TestWorkspaceInventory:
+
+    def test_inventory_counts_files_and_directories(self, tmp_path):
+        (tmp_path / "README.md").write_text("test")
+
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "main.py").write_text("test")
+
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "test_main.py").write_text("test")
+
+        tools = RepositoryTools(str(tmp_path))
+
+        result = tools.inventory_workspace()
+
+        assert result["file_count"] == 3
+        assert result["subdirectory_count"] == 2
+        assert result["directory_count"] == 3
+        assert result["total_entries"] == 6
+
+        assert result["complete"] is True
+        assert result["errors"] == []
+
+    def test_inventory_returns_relative_paths(self, tmp_path):
+        source = tmp_path / "src"
+        source.mkdir()
+
+        (source / "main.py").write_text("test")
+
+        tools = RepositoryTools(str(tmp_path))
+
+        result = tools.inventory_workspace()
+
+        assert result["files"] == ["src/main.py"]
+        assert result["directories"] == ["src"]
+
+    def test_inventory_excludes_generated_directories(self, tmp_path):
+        for name in EXCLUDED_DIRECTORIES:
+            directory = tmp_path / name
+            directory.mkdir()
+            (directory / "secret.py").write_text("test")
+
+        (tmp_path / "main.py").write_text("test")
+
+        tools = RepositoryTools(str(tmp_path))
+
+        result = tools.inventory_workspace()
+
+        assert result["files"] == ["main.py"]
+        assert result["directories"] == []
+        assert result["file_count"] == 1
+
+    def test_inventory_excludes_sensitive_files(self, tmp_path):
+        (tmp_path / ".env").write_text("SECRET=value")
+        (tmp_path / "private.key").write_text("secret")
+        (tmp_path / ".env.example").write_text("PLACEHOLDER=value")
+        (tmp_path / "main.py").write_text("test")
+
+        tools = RepositoryTools(str(tmp_path))
+
+        result = tools.inventory_workspace()
+
+        assert result["files"] == [
+            ".env.example",
+            "main.py"
+        ]
+        assert result["file_count"] == 2
+
+    def test_inventory_empty_workspace(self, tmp_path):
+        tools = RepositoryTools(str(tmp_path))
+
+        result = tools.inventory_workspace()
+
+        assert result["files"] == []
+        assert result["directories"] == []
+        assert result["file_count"] == 0
+        assert result["subdirectory_count"] == 0
+        assert result["directory_count"] == 1
+        assert result["total_entries"] == 1
+        assert result["complete"] is True
+
+    def test_inventory_returns_deterministic_order(self, tmp_path):
+        for name in ["z.py", "a.py", "m.py"]:
+            (tmp_path / name).write_text("test")
+
+        tools = RepositoryTools(str(tmp_path))
+
+        result = tools.inventory_workspace()
+
+        assert result["files"] == sorted(result["files"])
+        assert result["directories"] == sorted(
+            result["directories"]
+        )
+        assert result["symlinks"] == sorted(
+            result["symlinks"]
+        )
+
+    def test_inventory_reports_file_symlinks_without_following_them(
+        self,
+        tmp_path
+    ):
+        original_file = tmp_path / "original.py"
+        original_file.write_text("original content", encoding="utf-8")
+
+        symlink = tmp_path / "linked.py"
+
+        try:
+            symlink.symlink_to(original_file)
+        except (OSError, NotImplementedError):
+            pytest.skip("Symlink creation is not supported.")
+
+        tools = RepositoryTools(str(tmp_path))
+
+        result = tools.inventory_workspace()
+
+        assert result["files"] == ["original.py"]
+        assert result["symlinks"] == ["linked.py"]
+        assert result["file_count"] == 1
+        assert result["complete"] is True
+
+    def test_inventory_does_not_follow_directory_symlinks(
+        self,
+        tmp_path
+    ):
+        outside_directory = tmp_path.parent / "outside_inventory"
+        outside_directory.mkdir(exist_ok=True)
+
+        outside_file = outside_directory / "secret.py"
+        outside_file.write_text("outside content", encoding="utf-8")
+
+        symlink = tmp_path / "external_directory"
+
+        try:
+            symlink.symlink_to(outside_directory, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pytest.skip("Symlink creation is not supported.")
+
+        tools = RepositoryTools(str(tmp_path))
+
+        result = tools.inventory_workspace()
+
+        assert result["files"] == []
+        assert result["directories"] == []
+        assert result["symlinks"] == ["external_directory"]
+        assert result["file_count"] == 0
+        assert result["subdirectory_count"] == 0
+        assert result["complete"] is True
+
+    
+    def test_inventory_reports_traversal_errors(
+        self,
+        tmp_path,
+        monkeypatch
+    ):
+        tools = RepositoryTools(str(tmp_path))
+
+        def failing_walk(
+            top,
+            topdown=True,
+            followlinks=False,
+            onerror=None
+        ):
+            if onerror is not None:
+                error = PermissionError(
+                    "Permission denied",
+                    str(tmp_path / "restricted")
+                )
+
+                error.filename = str(tmp_path / "restricted")
+
+                onerror(error)
+
+            yield str(tmp_path), [], []
+
+        monkeypatch.setattr(
+            "src.tools.repository.os.walk",
+            failing_walk
+        )
+
+        result = tools.inventory_workspace()
+
+        assert result["complete"] is False
+        assert len(result["errors"]) == 1
+        assert result["errors"][0]["error"] == "PermissionError"
+        assert result["errors"][0]["path"] == str(
+            tmp_path / "restricted"
+        )
+
+
+

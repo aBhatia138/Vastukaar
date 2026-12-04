@@ -180,6 +180,11 @@ class OrchestrationResult:
                 "step_results must be a list. "
             )
 
+        if self.goal != self.plan.goal:
+            raise ValueError(
+                "goal must be the plan's goal. "
+            )
+
         expected_attempts = {}
 
         for result in self.step_results:

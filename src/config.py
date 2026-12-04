@@ -7,7 +7,7 @@ def load_config() -> dict[str, str]:
     load_dotenv()
 
     #Read the provider selection
-    provider = os.getenv("LLM_PROVIDER")
+    provider = os.getenv("LLM_PROVIDER").lower().strip()
 
     if not provider:
         raise ValueError(

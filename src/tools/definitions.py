@@ -134,6 +134,21 @@ WRITE_FILE_TOOL = {
     }
 }
 
+INVENTORY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "inventory_workspace",
+        "description": (
+            "Recursively inventory the repository workspace. "
+            "Returns all accessible file and subdirectory paths, "
+            "exact counts, encountered symbolic links, and "
+            "traversal errors. The workspace root is included "
+            "in directory_count. Excluded drectories and "
+            "sensitive files "
+        )
+    }
+}
+
 TOOLS = [
     LIST_DIRECTORY_TOOL,
     READ_FILE_TOOL,

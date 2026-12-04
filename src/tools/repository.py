@@ -1,6 +1,6 @@
+import os
 import tempfile
 from pathlib import Path
-import os
 
 
 EXCLUDED_DIRECTORIES = frozenset({
@@ -108,6 +108,11 @@ class RepositoryTools:
             raise PermissionError(
                 "Access to sensitive files is not permitted."
             )
+
+    def _is_excluded_directory_name(self, name: str) -> bool:
+        #Check whether a directory name is excluded
+
+        return name.casefold() in EXCLUDED_DIRECTORIES
 
     def list_directory(self, relative_path: str = ".") -> list[dict]:
         """List the immediate contents of an accessible directory."""
@@ -365,4 +370,116 @@ class RepositoryTools:
             "path": file_path.relative_to(self.workspace_root).as_posix(),
             "bytes_written": len(content.encode("utf-8")),
             "success": True,
+        }
+
+    def inventory_workspace(self) -> dict:
+        #Recursively inventory the workspace without following symlinks.
+        
+        files = []
+        directories = []
+        symlinks = []
+        errors = []
+
+        def handle_walk_error(error: OSError) -> None:
+            errors.append({
+                "path": str(error.filename or self.workspace_root),
+                "error": type(error).__name__,
+                "message": str(error)
+            })
+
+        for current_root, dirnames, filenames in os.walk(
+            self.workspace_root,
+            topdown=True,
+            followlinks=False,
+            onerror=handle_walk_error
+        ):
+            current_path = Path(current_root)
+
+            #Sort entries to make traversal deterministic 
+            dirnames.sort()
+            filenames.sort()
+
+            #Remove excluded directories and symbolic-link directories
+            #before os.walk can descend into them
+            accessible_directories = []
+
+            for dirname in dirnames:
+                directory_path = current_path / dirname 
+
+                if directory_path.is_symlink():
+                    symlinks.append(
+                        directory_path.relative_to(
+                            self.workspace_root
+                        ).as_posix()
+                    )
+                    continue 
+
+                if self._is_excluded_directory_name(dirname):
+                    continue 
+
+                accessible_directories.append(dirname)
+
+                directories.append(
+                    directory_path.relative_to(
+                        self.workspace_root
+                    ).as_posix()
+                )
+
+            dirnames[:] = accessible_directories
+
+            #Inspect files without following symbolic links
+            for filename in filenames:
+                file_path = current_path / filename
+
+                if file_path.is_symlink():
+                    symlinks.append(
+                        file_path.relative_to(
+                            self.workspace_root
+                        ).as_posix()
+                    )
+                    continue 
+
+                if self._is_sensitive_file(file_path):
+                    continue 
+
+                try:
+                    if not file_path.is_file():
+                        continue
+
+                except OSError as e:
+                    errors.append({
+                        "path": file_path.relative_to(
+                            self.workspace_root
+                        ).as_posix(),
+                        "error": type(e).__name__,
+                        "message": str(e)
+                    })
+                    continue 
+
+                files.append(
+                    file_path.relative_to(
+                        self.workspace_root
+                    ).as_posix()
+                )
+
+        files.sort()
+        directories.sort()
+        symlinks.sort()
+
+        file_count = len(files)
+        subdirectory_count = len(directories)
+
+        #The workspace root is included in the directory
+        directory_count = subdirectory_count + 1
+
+        return {
+            "files": files,
+            "directories": directories,
+            "symlinks": symlinks,
+            "file_count": file_count,
+            "subdirectory_count": subdirectory_count,
+            "directory_count": directory_count,
+            "total_entries": file_count + directory_count,
+            "complete": len(errors) == 0,
+            "errors": errors
         }

@@ -5,7 +5,7 @@ from src.config import load_config
 from src.llm.factory import createProvider
 from src.tools.repository import RepositoryTools
 from src.tools.registry import ToolRegistry
-from src.agent.agent import AgentExecutionLimitError, Agent
+from src.agent.agent import Agent
 from src.agent.planner import Planner
 from src.agent.orchestrator import Orchestrator
 
@@ -184,10 +184,25 @@ def main():
     print("\nEXECUTION HISTORY")
     print("-" * 55)
 
-    for entry in result.execution_history:
-        print(f"\nStep ID: {entry['step_id']}")
-        print(f"Status: {entry['status']}")
-        print(f"Result: {entry['result']}")
+    if not result.step_results:
+        print("No execution attempts were recorded. ")
+
+    for entry in result.step_results:
+        print(f"\nStep ID: {entry.step_id}")
+        print(f"Attempt: {entry.attempt_number}")
+        print(f"Execution status: {entry.execution_status.value}")
+        print(f"Verification status: {entry.verification_status.value}")
+
+        if entry.message:
+            print(f"Message: {entry.message}")
+
+        if entry.agent_response:
+            print(f"Agent response: {entry.agent_response}")
+
+        if entry.error:
+            print(f"Error: {entry.error}")
+
+    display_telemetry(result.telemetry_summary)
 
     print("\n" + "=" * 55)
 

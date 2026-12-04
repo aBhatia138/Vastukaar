@@ -373,7 +373,7 @@ def test_final_status_is_completed_only_when_every_step_completed():
     status, message = Orchestrator._determine_final_status(plan)
 
     assert status == OrchestrationStatus.COMPLETED
-    assert message == "All plan steps completed. "
+    assert message == "All plan steps were executed successfully. Independent verification has not yet been performed. "
 
 
 def test_planner_exception_propagates():
