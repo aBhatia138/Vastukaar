@@ -2,8 +2,11 @@ import copy
 
 import pytest 
 
-from src.agent.agent import Agent, AgentExecutionLimitError
+from src.tools.registry import ToolRegistry
+from src.tools.repository import RepositoryTools
+
 from src.llm.models import LLMResponse, ToolCall
+from src.agent.agent import Agent, AgentExecutionLimitError
 
 class FakeLLMProvider:
 
@@ -306,3 +309,84 @@ def test_agent_stops_when_iterations_limit_is_exceeded():
 
     assert len(provider.calls) == 2
     assert len(registry.executed_calls) == 2
+
+def test_agent_uses_inventory_workspace_tool(tmp_path):
+
+    # Arrange: create a small workspace
+    (tmp_path / "README.md").write_text(
+        "Vastukaar integration test",
+        encoding="utf-8"
+    )
+
+    (tmp_path / "src").mkdir()
+
+    (tmp_path / "src" / "main.py").write_text(
+        "print('Hello Vastukaar')",
+        encoding="utf-8"
+    )
+
+    # Use the real repository tools and registry
+    repository_tools = RepositoryTools(str(tmp_path))
+    tool_registry = ToolRegistry(repository_tools)
+
+    # Simulate the LLM requesting the inventory tool,
+    # followed by a final response.
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_inventory_001",
+                    name="inventory_workspace",
+                    arguments={}
+                )
+            ]
+        ),
+        LLMResponse(
+            content="The workspace contains two files and one subdirectory.",
+            tool_calls=[]
+        )
+    ])
+
+    agent = Agent(
+        llm_provider=provider,
+        tool_registry=tool_registry
+    )
+
+    # Act
+    result = agent.run("Inventory this workspace.")
+
+    # Assert: Agent returned the final LLM response
+    assert result == (
+        "The workspace contains two files and one subdirectory."
+    )
+
+    # Assert: the tool result was returned to the LLM
+    second_request_messages = provider.calls[1]["messages"]
+
+    tool_messages = [
+        message
+        for message in second_request_messages
+        if message.get("role") == "tool"
+    ]
+
+    assert len(tool_messages) == 1
+
+    tool_message = tool_messages[0]
+
+    assert tool_message["tool_call_id"] == "call_inventory_001"
+
+    import json
+
+    inventory_result = json.loads(tool_message["content"])
+
+    assert inventory_result["files"] == [
+        "README.md",
+        "src/main.py"
+    ]
+
+    assert inventory_result["directories"] == ["src"]
+    assert inventory_result["file_count"] == 2
+    assert inventory_result["subdirectory_count"] == 1
+    assert inventory_result["directory_count"] == 2
+    assert inventory_result["complete"] is True

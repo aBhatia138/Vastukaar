@@ -1,4 +1,5 @@
 import os
+import heapq 
 import tempfile
 from pathlib import Path
 
@@ -372,12 +373,26 @@ class RepositoryTools:
             "success": True,
         }
 
-    def inventory_workspace(self) -> dict:
-        #Recursively inventory the workspace without following symlinks.
-        
-        files = []
-        directories = []
-        symlinks = []
+    def inventory_workspace(self, max_entries: int = 200) -> dict:
+        """
+        Recursively inventory the workspace without following symlinks.
+
+        Counts are calculated across the entire accessible workspace.
+        The returned path lists are bounded by max_entries.
+
+        The workspace root is included in directory_count but is not
+        included in the directories list or max_entries limit.
+        """
+
+        if isinstance(max_entries, bool) or not isinstance(max_entries, int):
+            raise TypeError("max_entries must be an integer.")
+
+        if not 1 <= max_entries <= 1000:
+            raise ValueError("max_entries must be between 1 and 1000.")
+
+        file_count = 0
+        subdirectory_count = 0
+        symlink_count = 0
         errors = []
 
         def handle_walk_error(error: OSError) -> None:
@@ -387,99 +402,134 @@ class RepositoryTools:
                 "message": str(error)
             })
 
-        for current_root, dirnames, filenames in os.walk(
-            self.workspace_root,
-            topdown=True,
-            followlinks=False,
-            onerror=handle_walk_error
-        ):
-            current_path = Path(current_root)
+        def discover_entries():
+            nonlocal file_count
+            nonlocal subdirectory_count
+            nonlocal symlink_count
 
-            #Sort entries to make traversal deterministic 
-            dirnames.sort()
-            filenames.sort()
+            for current_root, dirnames, filenames in os.walk(
+                self.workspace_root,
+                topdown=True,
+                followlinks=False,
+                onerror=handle_walk_error
+            ):
+                current_path = Path(current_root)
 
-            #Remove excluded directories and symbolic-link directories
-            #before os.walk can descend into them
-            accessible_directories = []
+                dirnames.sort()
+                filenames.sort()
 
-            for dirname in dirnames:
-                directory_path = current_path / dirname 
+                accessible_directories = []
 
-                if directory_path.is_symlink():
-                    symlinks.append(
-                        directory_path.relative_to(
-                            self.workspace_root
-                        ).as_posix()
+                for dirname in dirnames:
+                    directory_path = current_path / dirname
+
+                    relative_path = (
+                        directory_path
+                        .relative_to(self.workspace_root)
+                        .as_posix()
                     )
-                    continue 
 
-                if self._is_excluded_directory_name(dirname):
-                    continue 
-
-                accessible_directories.append(dirname)
-
-                directories.append(
-                    directory_path.relative_to(
-                        self.workspace_root
-                    ).as_posix()
-                )
-
-            dirnames[:] = accessible_directories
-
-            #Inspect files without following symbolic links
-            for filename in filenames:
-                file_path = current_path / filename
-
-                if file_path.is_symlink():
-                    symlinks.append(
-                        file_path.relative_to(
-                            self.workspace_root
-                        ).as_posix()
-                    )
-                    continue 
-
-                if self._is_sensitive_file(file_path):
-                    continue 
-
-                try:
-                    if not file_path.is_file():
+                    if directory_path.is_symlink():
+                        symlink_count += 1
+                        yield (relative_path, "symlink")
                         continue
 
-                except OSError as e:
-                    errors.append({
-                        "path": file_path.relative_to(
-                            self.workspace_root
-                        ).as_posix(),
-                        "error": type(e).__name__,
-                        "message": str(e)
-                    })
-                    continue 
+                    if self._is_excluded_directory_name(dirname):
+                        continue
 
-                files.append(
-                    file_path.relative_to(
-                        self.workspace_root
-                    ).as_posix()
-                )
+                    accessible_directories.append(dirname)
+                    subdirectory_count += 1
 
-        files.sort()
-        directories.sort()
-        symlinks.sort()
+                    yield (relative_path, "directory")
 
-        file_count = len(files)
-        subdirectory_count = len(directories)
+                # Prevent traversal into excluded directories and symlinks.
+                dirnames[:] = accessible_directories
 
-        #The workspace root is included in the directory
+                for filename in filenames:
+                    file_path = current_path / filename
+
+                    relative_path = (
+                        file_path
+                        .relative_to(self.workspace_root)
+                        .as_posix()
+                    )
+
+                    if file_path.is_symlink():
+                        symlink_count += 1
+                        yield (relative_path, "symlink")
+                        continue
+
+                    if self._is_sensitive_file(file_path):
+                        continue
+
+                    try:
+                        if not file_path.is_file():
+                            continue
+
+                    except OSError as error:
+                        errors.append({
+                            "path": relative_path,
+                            "error": type(error).__name__,
+                            "message": str(error)
+                        })
+                        continue
+
+                    file_count += 1
+                    yield (relative_path, "file")
+
+        # Retain only the lexicographically earliest max_entries paths.
+        # This keeps the retained path collection bounded while scanning
+        # the entire workspace.
+        selected_entries = heapq.nsmallest(
+            max_entries,
+            discover_entries()
+        )
+
+        files = []
+        directories = []
+        symlinks = []
+
+        for relative_path, entry_type in selected_entries:
+            if entry_type == "file":
+                files.append(relative_path)
+
+            elif entry_type == "directory":
+                directories.append(relative_path)
+
+            elif entry_type == "symlink":
+                symlinks.append(relative_path)
+
         directory_count = subdirectory_count + 1
+
+        total_entries = file_count + directory_count
+
+        returned_entry_count = len(selected_entries)
+
+        discoverable_entry_count = (
+            file_count
+            + subdirectory_count
+            + symlink_count
+        )
+
+        omitted_entry_count = (
+            discoverable_entry_count - returned_entry_count
+        )
 
         return {
             "files": files,
             "directories": directories,
             "symlinks": symlinks,
+
             "file_count": file_count,
             "subdirectory_count": subdirectory_count,
             "directory_count": directory_count,
-            "total_entries": file_count + directory_count,
+            "symlink_count": symlink_count,
+            "total_entries": total_entries,
+
+            "returned_entry_count": returned_entry_count,
+            "omitted_entry_count": omitted_entry_count,
+
             "complete": len(errors) == 0,
+            "truncated": omitted_entry_count > 0,
             "errors": errors
         }

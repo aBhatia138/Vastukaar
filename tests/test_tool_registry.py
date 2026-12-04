@@ -184,4 +184,15 @@ class TestInventoryWorkspace:
                 }
             )
 
+    def test_inventory_workspace_rejects_excessive_max_entries(
+        self, repository_tools
+    ):
+        registry = ToolRegistry(repository_tools)
+
+        with pytest.raises(ValidationError):
+            registry.execute_tool(
+                tool_name="inventory_workspace",
+                arguments={"max_entries": 1001}
+            )
+
 

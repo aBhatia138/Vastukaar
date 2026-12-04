@@ -12,18 +12,21 @@ LIST_DIRECTORY_TOOL = {
             "properties": {
                 "relative_path": {
                     "type": "string",
-                    "description": (
-                        "Path of the directory relative "
-                        "to the repository root. Defaults "
-                        "to '.' for the repository root. "
-                    )
-                }
-            },
-            "required": [],
-            "additionalProperties": False
+                        "description": (
+                            "List the immediate files and subdirectories inside "
+                            "a specified directory in the repository workspace. "
+                            "This operation is non-recursive. Use it when you need "
+                            "to inspect one particular directory. For a recursive "
+                            "workspace inventory or exact file and directory counts, "
+                            "use inventory_workspace instead."
+                        ),
+                    }
+                },
+                "required": [],
+                "additionalProperties": False
+            }
         }
     }
-}
 
 READ_FILE_TOOL = {
     "type": "function",
@@ -139,20 +142,40 @@ INVENTORY_WORKSPACE_TOOL = {
     "function": {
         "name": "inventory_workspace",
         "description": (
-            "Recursively inventory the repository workspace. "
-            "Returns all accessible file and subdirectory paths, "
-            "exact counts, encountered symbolic links, and "
-            "traversal errors. The workspace root is included "
-            "in directory_count. Excluded drectories and "
-            "sensitive files are omitted. Use this tool when "
-            "an exact workspace inventory or file count is needed. "
-            "Check the complete field before describing the "
-            "inventory as compolete. "
+            "Recursively inventory the repository workspace without "
+            "following symbolic links. Returns accessible file paths, "
+            "subdirectory paths, symbolic links encountered, exact "
+            "counts, and traversal errors. Generated directories and "
+            "sensitive files are excluded. The workspace root is "
+            "included in directory_count but not in the directories "
+            "list. total_entries includes the workspace root. Use this "
+            "tool for recursive workspace inventories and exact counts. "
+            "Always check the complete field before describing the "
+            "inventory as complete."
         ),
         "parameters": {
             "type": "object",
-            "properties": {},
-            "additionalProperties": False 
+            "properties": {
+                "max_entries": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "description": (
+                        "Recursively inventory the repository workspace without "
+                        "following symbolic links. Returns bounded lists of "
+                        "accessible file paths, subdirectory paths, and symbolic "
+                        "links, together with exact total counts and traversal "
+                        "errors. The default maximum returned paths is 200; "
+                        "max_entries can be set between 1 and 1000. The workspace "
+                        "root is included in directory_count but not in the "
+                        "directories list. total_entries includes the workspace "
+                        "root. Check complete for traversal errors and truncated "
+                        "to determine whether paths were omitted from the response."
+                    )
+                }
+            },
+            "required": [],
+            "additionalProperties": False
         }
     }
 }

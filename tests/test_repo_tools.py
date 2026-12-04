@@ -686,5 +686,54 @@ class TestWorkspaceInventory:
             tmp_path / "restricted"
         )
 
+        def test_inventory_respects_max_entries(self, tmp_path):
+            for index in range(10):
+                (tmp_path / f"file_{index}.txt").write_text(
+                    "test",
+                    encoding="utf-8"
+                )
+
+            repository_tools = RepositoryTools(str(tmp_path))
+
+            result = repository_tools.inventory_workspace(max_entries=3)
+
+            assert result["file_count"] == 10
+            assert result["returned_entry_count"] == 3
+            assert result["omitted_entry_count"] == 7
+            assert len(result["files"]) == 3
+            assert result["truncated"] is True
+            assert result["complete"] is True
+
+
+    def test_inventory_default_limit_is_200(self, tmp_path):
+        for index in range(205):
+            (tmp_path / f"file_{index:03}.txt").write_text(
+                "test",
+                encoding="utf-8"
+            )
+
+        repository_tools = RepositoryTools(str(tmp_path))
+
+        result = repository_tools.inventory_workspace()
+
+        assert result["file_count"] == 205
+        assert result["returned_entry_count"] == 200
+        assert result["omitted_entry_count"] == 5
+        assert result["truncated"] is True
+        assert result["complete"] is True
+
+
+    def test_inventory_rejects_invalid_max_entries(self, tmp_path):
+        repository_tools = RepositoryTools(str(tmp_path))
+
+        with pytest.raises(ValueError):
+            repository_tools.inventory_workspace(max_entries=0)
+
+        with pytest.raises(ValueError):
+            repository_tools.inventory_workspace(max_entries=1001)
+
+        with pytest.raises(TypeError):
+            repository_tools.inventory_workspace(max_entries=True)
+
 
 
