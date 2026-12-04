@@ -1,5 +1,5 @@
 import copy
-
+import json 
 import pytest 
 
 from src.tools.registry import ToolRegistry
@@ -376,8 +376,6 @@ def test_agent_uses_inventory_workspace_tool(tmp_path):
 
     assert tool_message["tool_call_id"] == "call_inventory_001"
 
-    import json
-
     inventory_result = json.loads(tool_message["content"])
 
     assert inventory_result["files"] == [
@@ -390,3 +388,75 @@ def test_agent_uses_inventory_workspace_tool(tmp_path):
     assert inventory_result["subdirectory_count"] == 1
     assert inventory_result["directory_count"] == 2
     assert inventory_result["complete"] is True
+
+def test_agent_uses_bounded_inventory_workspace_tool(tmp_path):
+
+    for index in range(5):
+        (tmp_path / f"file_{index}.txt").write_text(
+            f"Test file {index}",
+            encoding="utf-8"
+        )
+
+    repository_tools = RepositoryTools(str(tmp_path))
+    tool_registry = ToolRegistry(repository_tools)
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_inventory_002",
+                    name="inventory_workspace",
+                    arguments={"max_entries": 2}
+                )
+            ]
+        ),
+        LLMResponse(
+            content=(
+                "The workspace contains five files. "
+                "Two paths were returned and three were omitted. "
+            ),
+            tool_calls = []
+        )
+    ])
+
+    agent = Agent(
+        llm_provider=provider,
+        tool_registry=tool_registry 
+    )
+
+    result = agent.run("Inventory this workspace. ")
+
+    assert result == (
+        "The workspace contains five files. "
+        "Two paths were returned and three were omitted. "
+    )
+
+    second_request_messages = provider.calls[1]["messages"]
+
+    tool_messages = [
+        message
+        for message in second_request_messages
+        if message.get("role") == "tool"
+    ]
+
+    assert len(tool_messages) == 1
+
+    tool_message = tool_messages[0]
+
+    assert tool_message["tool_call_id"] == "call_inventory_002"
+
+    # Deserialize the actual inventory returned by the tool
+
+    inventory_result = json.loads(tool_message["content"])
+
+    # Verify exact counts and bounded output
+    assert inventory_result["file_count"] == 5
+    assert inventory_result["returned_entry_count"] == 2
+    assert inventory_result["omitted_entry_count"] == 3
+
+    assert len(inventory_result["files"]) == 2
+
+    assert inventory_result["truncated"] is True
+    assert inventory_result["complete"] is True
+    assert inventory_result["errors"] == []

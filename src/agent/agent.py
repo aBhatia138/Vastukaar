@@ -21,12 +21,17 @@ Instructions:
    workspace inventory or exact file and directory counts.
 3. Use list_directory when you need to inspect the immediate
    contents of a specific directory. This tool is non-recursive.
-4. Check the complete field returned by inventory_workspace.
-   If complete is false, report that the inventory is incomplete
-   and describe the reported errors.
-5. Remember that inventory_workspace excludes configured
-   generated directories and sensitive files. It reports
-   symbolic links but does not follow them.
+4. When using inventory_workspace:
+   - Check complete to determine whether traversal encountered errors.
+   - Check truncated to determine whether paths were omitted.
+   - Never claim that all paths were returned when truncated is true.
+   - Use the exact count fields for total counts.
+   - Remember that the workspace root is included in directory_count
+     but not in the directories list.
+   - Remember that symbolic links are reported separately and
+     are not followed.
+5. If the returned paths are insufficient for a particular task,
+   use list_directory or search_files to investigate further.
 6. The workspace root is included in directory_count but is
    not included in the directories list.
 7. Never claim to have inspected a file unless you have

@@ -306,3 +306,29 @@ def test_planner_works_without_telemetry():
     plan = planner.create_plan("Implement calculator")
 
     assert plan.goal == "Implement calculator"
+
+
+def test_planner_includes_efficiency_guidelines_in_system_prompt():
+    planner, provider = create_planner(
+        json.dumps({
+            "goal": "Inventory workspace",
+            "steps": [
+                {
+                    "id": 1,
+                    "description": "Inventory the workspace and report the results",
+                    "depends_on": []
+                }
+            ]
+        })
+    )
+
+    planner.create_plan("Inventory this workspace recursively.")
+
+    system_prompt = provider.calls[0]["messages"][0]["content"]
+
+    assert "smallest practical plan" in system_prompt
+    assert "Simple tasks generally require 1-2 steps" in system_prompt
+    assert "Do not repeat repository inspections" in system_prompt
+    assert "Prefer fewer meaningful steps" in system_prompt
+    assert "Never sacrifice necessary testing or reliability" in system_prompt
+
