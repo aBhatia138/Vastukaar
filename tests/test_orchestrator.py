@@ -5,12 +5,13 @@ from src.agent.models import (
     PlanStep,
     TaskPlan,
     StepStatus,
-    OrchestrationStatus
+    OrchestrationStatus,
 )
 
 from src.agent.results import (
     ExecutionStatus,
     VerificationStatus,
+    StepResult,
 )
 
 from src.agent.orchestrator import Orchestrator
@@ -37,7 +38,7 @@ class FakeAgent:
         self.calls.append({
             "user_input": user_input,
             "telemetry": telemetry,
-            "step_id": step_id
+            "step_id": step_id,
         })
 
         if not self.responses:
@@ -57,10 +58,14 @@ def create_plan():
         steps=[
             PlanStep(1, "Inspect repository", []),
             PlanStep(2, "Identify failing tests", [1]),
-            PlanStep(3, "Inspect dependencies", [])
-        ]
+            PlanStep(3, "Inspect dependencies", []),
+        ],
     )
 
+
+# ---------------------------------------------------------
+# Plan generation
+# ---------------------------------------------------------
 
 def test_orchestrator_generates_plan():
     plan = create_plan()
@@ -75,12 +80,17 @@ def test_orchestrator_generates_plan():
     assert result.plan is plan
 
 
+# ---------------------------------------------------------
+# Successful execution
+# ---------------------------------------------------------
+
 def test_orchestrator_completes_all_steps():
     planner = FakePlanner(create_plan())
+
     agent = FakeAgent([
         "Repository inspected.",
         "Failing tests identified.",
-        "Dependencies inspected."
+        "Dependencies inspected.",
     ])
 
     orchestrator = Orchestrator(planner, agent)
@@ -92,13 +102,18 @@ def test_orchestrator_completes_all_steps():
     assert len(result.failed_steps) == 0
     assert len(result.blocked_steps) == 0
 
+    assert [
+        call["step_id"] for call in agent.calls
+    ] == [1, 2, 3]
+
 
 def test_orchestrator_executes_steps_in_dependency_order():
     planner = FakePlanner(create_plan())
+
     agent = FakeAgent([
         "Repository inspected.",
         "Failing tests identified.",
-        "Dependencies inspected."
+        "Dependencies inspected.",
     ])
 
     orchestrator = Orchestrator(planner, agent)
@@ -107,10 +122,35 @@ def test_orchestrator_executes_steps_in_dependency_order():
 
     assert len(agent.calls) == 3
 
-    assert "Inspect repository" in agent.calls[0]
-    assert "Identify failing tests" in agent.calls[1]
-    assert "Inspect dependencies" in agent.calls[2]
+    assert "Inspect repository" in agent.calls[0]["user_input"]
+    assert "Identify failing tests" in agent.calls[1]["user_input"]
+    assert "Inspect dependencies" in agent.calls[2]["user_input"]
 
+
+def test_orchestrator_passes_correct_step_id_to_agent():
+    planner = FakePlanner(create_plan())
+
+    agent = FakeAgent([
+        "Repository inspected.",
+        "Failing tests identified.",
+        "Dependencies inspected.",
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+
+    result = orchestrator.run("Inspect my repository.")
+
+    assert result.status == OrchestrationStatus.COMPLETED
+    assert len(agent.calls) == 3
+
+    assert [
+        call["step_id"] for call in agent.calls
+    ] == [1, 2, 3]
+
+
+# ---------------------------------------------------------
+# Input validation
+# ---------------------------------------------------------
 
 def test_orchestrator_rejects_empty_request():
     planner = FakePlanner(create_plan())
@@ -121,12 +161,17 @@ def test_orchestrator_rejects_empty_request():
     with pytest.raises(ValueError):
         orchestrator.run("")
 
+
+# ---------------------------------------------------------
+# Failure handling
+# ---------------------------------------------------------
+
 def test_orchestrator_continues_independent_steps_after_failure():
     planner = FakePlanner(create_plan())
 
     agent = FakeAgent([
         RuntimeError("Repository inspection failed."),
-        "Dependencies inspected successfully."
+        "Dependencies inspected successfully.",
     ])
 
     orchestrator = Orchestrator(planner, agent)
@@ -141,12 +186,13 @@ def test_orchestrator_continues_independent_steps_after_failure():
 
     assert len(agent.calls) == 2
 
+
 def test_orchestrator_rejects_empty_agent_response():
     planner = FakePlanner(create_plan())
 
     agent = FakeAgent([
         "",
-        "Dependencies inspected successfully."
+        "Dependencies inspected successfully.",
     ])
 
     orchestrator = Orchestrator(planner, agent)
@@ -159,18 +205,19 @@ def test_orchestrator_rejects_empty_agent_response():
     assert result.plan.steps[1].status == StepStatus.BLOCKED
     assert result.plan.steps[2].status == StepStatus.COMPLETED
 
+
 def test_orchestrator_stops_when_agent_call_budget_is_exhausted():
     planner = FakePlanner(create_plan())
 
     agent = FakeAgent([
         "Repository inspected successfully.",
-        "This response should never be used."
+        "This response should never be used.",
     ])
 
     orchestrator = Orchestrator(
         planner=planner,
         agent=agent,
-        max_agent_calls=1
+        max_agent_calls=1,
     )
 
     result = orchestrator.run("Inspect my repository.")
@@ -183,12 +230,13 @@ def test_orchestrator_stops_when_agent_call_budget_is_exhausted():
     assert result.plan.steps[1].status == StepStatus.PENDING
     assert result.plan.steps[2].status == StepStatus.PENDING
 
+
 def test_orchestrator_reports_total_failure():
     planner = FakePlanner(create_plan())
 
     agent = FakeAgent([
         RuntimeError("Repository inspection failed."),
-        RuntimeError("Dependency inspection failed.")
+        RuntimeError("Dependency inspection failed."),
     ])
 
     orchestrator = Orchestrator(planner, agent)
@@ -203,39 +251,40 @@ def test_orchestrator_reports_total_failure():
 
     assert len(result.completed_steps) == 0
 
+
+# ---------------------------------------------------------
+# Telemetry integration
+# ---------------------------------------------------------
+
 def test_multiple_agent_calls_share_telemetry():
-    class FakePlanner:
-        def create_plan(self, user_request, telemetry=None):
-            return TaskPlan(
-                goal="Complete the test task.",
-                steps=[
-                    PlanStep(
-                        id=1,
-                        description="First step",
-                        depends_on=[]
-                    ),
-                    PlanStep(
-                        id=2,
-                        description="Second step",
-                        depends_on=[]
-                    )
-                ]
-            )
 
     class TrackingAgent:
+
         def __init__(self):
             self.telemetry_objects = []
+            self.step_ids = []
 
-        def run(self, prompt, telemetry=None):
+        def run(self, prompt, telemetry=None, step_id=None):
             self.telemetry_objects.append(telemetry)
+            self.step_ids.append(step_id)
+
             return "Step completed successfully."
 
-    planner = FakePlanner()
+    planner = FakePlanner(
+        TaskPlan(
+            goal="Complete the test task.",
+            steps=[
+                PlanStep(1, "First step", []),
+                PlanStep(2, "Second step", []),
+            ],
+        )
+    )
+
     agent = TrackingAgent()
 
     orchestrator = Orchestrator(
         planner=planner,
-        agent=agent
+        agent=agent,
     )
 
     result = orchestrator.run("Complete the test task.")
@@ -249,10 +298,17 @@ def test_multiple_agent_calls_share_telemetry():
     assert first_telemetry is not None
     assert agent.telemetry_objects[1] is first_telemetry
 
+    # The correct plan step ID must reach each Agent call.
+    assert agent.step_ids == [1, 2]
+
     # The result should contain the telemetry summary.
     assert isinstance(result.telemetry_summary, dict)
     assert result.telemetry_summary["llm_request_count"] == 0
 
+
+# ---------------------------------------------------------
+# Structured execution results
+# ---------------------------------------------------------
 
 def test_orchestrator_records_successful_step_results():
     planner = FakePlanner(create_plan())
@@ -335,14 +391,18 @@ def test_orchestrator_returns_structured_results():
     result = orchestrator.run("Inspect my repository.")
 
     assert all(
-        isinstance(item, __import__(
-            "src.agent.results",
-            fromlist=["StepResult"],
-        ).StepResult)
+        isinstance(item, StepResult)
         for item in result.step_results
     )
 
+    # ExecutionContext.step_results is the single source
+    # of execution-attempt history.
     assert not hasattr(result, "execution_history")
+
+
+# ---------------------------------------------------------
+# Final orchestration status
+# ---------------------------------------------------------
 
 def test_final_status_requires_all_steps_completed():
     plan = create_plan()
@@ -377,11 +437,21 @@ def test_final_status_is_completed_only_when_every_step_completed():
     status, message = Orchestrator._determine_final_status(plan)
 
     assert status == OrchestrationStatus.COMPLETED
-    assert message == "All plan steps were executed successfully. Independent verification has not yet been performed. "
 
+    assert message == (
+        "All plan steps were executed successfully. "
+        "Independent verification has not yet been performed. "
+    )
+
+
+# ---------------------------------------------------------
+# Planner failure handling
+# ---------------------------------------------------------
 
 def test_planner_exception_propagates():
+
     class FailingPlanner:
+
         def create_plan(self, user_request, telemetry=None):
             raise RuntimeError("Planning failed.")
 
@@ -393,6 +463,7 @@ def test_planner_exception_propagates():
     with pytest.raises(RuntimeError, match="Planning failed."):
         orchestrator.run("Inspect my repository.")
 
+
 def test_telemetry_is_finalized_when_planner_fails(monkeypatch):
     from src.agent import orchestrator as orchestrator_module
 
@@ -400,6 +471,7 @@ def test_telemetry_is_finalized_when_planner_fails(monkeypatch):
     telemetry_instances = []
 
     class TrackingTelemetry(original_telemetry):
+
         def __init__(self):
             super().__init__()
             self.finish_called = False
@@ -416,6 +488,7 @@ def test_telemetry_is_finalized_when_planner_fails(monkeypatch):
     )
 
     class FailingPlanner:
+
         def create_plan(self, user_request, telemetry=None):
             raise RuntimeError("Planning failed.")
 
@@ -431,6 +504,10 @@ def test_telemetry_is_finalized_when_planner_fails(monkeypatch):
     assert telemetry_instances[0].finish_called is True
 
 
+# ---------------------------------------------------------
+# Prompt construction and context preservation
+# ---------------------------------------------------------
+
 def test_original_user_request_is_preserved_in_every_step_prompt():
     original_request = (
         "Inventory the workspace and report the exact number "
@@ -438,6 +515,7 @@ def test_original_user_request_is_preserved_in_every_step_prompt():
     )
 
     planner = FakePlanner(create_plan())
+
     agent = FakeAgent([
         "Workspace inspected.",
         "Tests identified.",
@@ -445,11 +523,14 @@ def test_original_user_request_is_preserved_in_every_step_prompt():
     ])
 
     orchestrator = Orchestrator(planner, agent)
+
     orchestrator.run(original_request)
 
     assert len(agent.calls) == 3
 
-    for prompt in agent.calls:
+    for call in agent.calls:
+        prompt = call["user_input"]
+
         assert original_request in prompt
         assert "authoritative" in prompt
         assert "explicitly requested deliverable" in prompt
@@ -469,9 +550,10 @@ def test_previous_agent_response_is_preserved_for_later_steps():
     ])
 
     orchestrator = Orchestrator(planner, agent)
+
     orchestrator.run("Inspect my repository.")
 
-    second_prompt = agent.calls[1]
+    second_prompt = agent.calls[1]["user_input"]
 
     assert first_response in second_prompt
 
@@ -490,15 +572,17 @@ def test_previous_agent_response_is_not_duplicated_in_prompt():
     ])
 
     orchestrator = Orchestrator(planner, agent)
+
     orchestrator.run("Inspect my repository.")
 
-    second_prompt = agent.calls[1]
+    second_prompt = agent.calls[1]["user_input"]
 
     assert second_prompt.count(first_response) == 1
 
 
 def test_step_prompt_distinguishes_completeness_from_verification():
     planner = FakePlanner(create_plan())
+
     agent = FakeAgent([
         "Repository inspected.",
         "Tests identified.",
@@ -506,12 +590,18 @@ def test_step_prompt_distinguishes_completeness_from_verification():
     ])
 
     orchestrator = Orchestrator(planner, agent)
+
     orchestrator.run("Inspect my repository.")
 
-    prompt = agent.calls[0].lower()
+    prompt = agent.calls[0]["user_input"].lower()
 
     assert "independent verification" in prompt
     assert "does not automatically establish" in prompt
+
+
+# ---------------------------------------------------------
+# Agent-call budget validation
+# ---------------------------------------------------------
 
 @pytest.mark.parametrize("budget", [0, -1])
 def test_orchestrator_rejects_non_positive_agent_call_budget(budget):
@@ -531,4 +621,3 @@ def test_orchestrator_rejects_non_integer_agent_call_budget(budget):
             agent=FakeAgent([]),
             max_agent_calls=budget,
         )
-

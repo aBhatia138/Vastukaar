@@ -691,3 +691,143 @@ def test_agent_continues_when_tool_telemetry_recording_fails():
 
     assert result == "File inspected."
     assert len(registry.executed_calls) == 1
+
+
+def test_agent_records_supplied_step_id():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content="Step completed.",
+            tool_calls=[]
+        )
+    ])
+
+    registry = FakeToolRegistry()
+    telemetry = ExecutionTelemetry()
+    agent = Agent(provider, registry)
+
+    result = agent.run(
+        "Execute step 2.",
+        telemetry=telemetry,
+        step_id=2
+    )
+
+    assert result == "Step completed."
+    assert len(telemetry.llm_requests) == 1
+    assert telemetry.llm_requests[0].step_id == 2
+
+
+def test_agent_preserves_step_id_across_multiple_iterations():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_1",
+                    name="read_file",
+                    arguments={"path": "src/main.py"}
+                )
+            ]
+        ),
+        LLMResponse(
+            content="Step completed.",
+            tool_calls=[]
+        )
+    ])
+
+    registry = FakeToolRegistry()
+    telemetry = ExecutionTelemetry()
+    agent = Agent(provider, registry)
+
+    result = agent.run(
+        "Execute step 3.",
+        telemetry=telemetry,
+        step_id=3
+    )
+
+    assert result == "Step completed."
+    assert len(telemetry.llm_requests) == 2
+
+    assert [
+        metric.step_id for metric in telemetry.llm_requests
+    ] == [3, 3]
+
+
+def test_agent_records_step_id_for_failed_llm_request():
+
+    provider = FakeLLMProvider([
+        RuntimeError("Simulated provider failure.")
+    ])
+
+    registry = FakeToolRegistry()
+    telemetry = ExecutionTelemetry()
+    agent = Agent(provider, registry)
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated provider failure."
+    ):
+        agent.run(
+            "Execute step 4.",
+            telemetry=telemetry,
+            step_id=4
+        )
+
+    assert len(telemetry.llm_requests) == 1
+
+    metric = telemetry.llm_requests[0]
+
+    assert metric.step_id == 4
+    assert metric.succeeded is False
+    assert metric.error_type == "RuntimeError"
+
+
+def test_agent_records_none_when_step_id_is_not_supplied():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content="Task completed.",
+            tool_calls=[]
+        )
+    ])
+
+    registry = FakeToolRegistry()
+    telemetry = ExecutionTelemetry()
+    agent = Agent(provider, registry)
+
+    result = agent.run(
+        "Complete a standalone task.",
+        telemetry=telemetry
+    )
+
+    assert result == "Task completed."
+    assert len(telemetry.llm_requests) == 1
+    assert telemetry.llm_requests[0].step_id is None
+
+
+@pytest.mark.parametrize(
+    ("invalid_step_id", "expected_exception"),
+    [
+        ("2", TypeError),
+        (2.0, TypeError),
+        (True, TypeError),
+        (False, TypeError),
+        (0, ValueError),
+        (-1, ValueError),
+    ]
+)
+def test_agent_rejects_invalid_step_id(
+    invalid_step_id,
+    expected_exception
+):
+
+    provider = FakeLLMProvider([])
+    registry = FakeToolRegistry()
+    agent = Agent(provider, registry)
+
+    with pytest.raises(expected_exception):
+        agent.run(
+            "Execute a task.",
+            step_id=invalid_step_id
+        )
