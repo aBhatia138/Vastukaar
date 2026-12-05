@@ -33,4 +33,4 @@ Latest Phase 4 regression results:
 
 A real-world recursive workspace inventory smoke test also completed successfully, with its results independently compared against the filesystem.
 
-See [`docs/phase_4_orchestration.md`](docs/phase_4_orchestration.md) for the detailed architecture, execution lifecycle, telemetry design, validation results and known limitations.
+See [Phase 4 Documentation](phase_4_documentation.md) for the detailed architecture, execution lifecycle, telemetry design, validation results and known limitations.
