@@ -5,6 +5,7 @@ import pytest
 from src.tools.registry import ToolRegistry
 from src.tools.repository import RepositoryTools
 
+from src.agent.agent import SYSTEM_PROMPT
 from src.llm.models import LLMResponse, ToolCall
 from src.agent.agent import Agent, AgentExecutionLimitError
 
@@ -460,3 +461,31 @@ def test_agent_uses_bounded_inventory_workspace_tool(tmp_path):
     assert inventory_result["truncated"] is True
     assert inventory_result["complete"] is True
     assert inventory_result["errors"] == []
+
+
+def test_agent_system_prompt_enforces_scope_fidelity():
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content="Task completed.",
+            tool_calls=[]
+        )
+    ])
+
+    agent = Agent(
+        llm_provider=provider,
+        tool_registry=FakeToolRegistry()
+    )
+
+    agent.run("Inventory this workspace.")
+
+    system_prompt = provider.calls[0]["messages"][0]["content"]
+
+    assert "authoritative" in system_prompt
+    assert "Do not silently introduce additional requirements" in system_prompt
+    assert "Do not omit any explicitly requested deliverable" in system_prompt
+    assert "minimum number of tool calls" in system_prompt
+    assert "Do not repeat a successful tool call" in system_prompt
+    assert "symlink_count" in system_prompt
+    assert "excluded from" in system_prompt
+    assert "total_entries" in system_prompt
+

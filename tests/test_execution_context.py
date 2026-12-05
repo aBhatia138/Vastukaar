@@ -34,7 +34,6 @@ class TestExecutionContextInitialization:
 
     def test_valid_context(self, context):
         assert context.current_step_id is None
-        assert context.observations == []
         assert context.step_results == []
 
     def test_invalid_user_request(self, plan):
@@ -53,14 +52,6 @@ class TestExecutionContextInitialization:
                 current_step_id=99,
             )
 
-    def test_invalid_observations(self, plan):
-        with pytest.raises(TypeError):
-            ExecutionContext(
-                user_request="Implement a function.",
-                plan=plan,
-                observations="not a list",
-            )
-
     def test_invalid_step_results(self, plan):
         with pytest.raises(TypeError, match="step_results must be a list"):
             ExecutionContext(
@@ -68,19 +59,6 @@ class TestExecutionContextInitialization:
                 plan=plan,
                 step_results="not a list",
             )
-
-
-class TestObservations:
-
-    def test_add_observation(self, context):
-        context.add_observation("Function created.")
-
-        assert context.observations == ["Function created."]
-
-    def test_reject_empty_observation(self, context):
-        with pytest.raises(ValueError):
-            context.add_observation(" ")
-
 
 class TestStepResults:
 

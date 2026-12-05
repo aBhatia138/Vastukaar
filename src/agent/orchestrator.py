@@ -182,12 +182,6 @@ class Orchestrator:
                 # Preserve the existing plan lifecycle behaviour.
                 execution_manager.complete_step(step.id)
 
-                # Preserve the result for subsequent steps.
-                context.add_observation(
-                    f"Agent-reported result for step {step.id} "
-                    f"({step.description}): {agent_response}"
-                )
-
                 context.current_step_id = None
 
         finally:
@@ -207,14 +201,6 @@ class Orchestrator:
         context: ExecutionContext,
         step,
     ) -> str:
-
-        observations = "\n".join(
-            f"- {observation}"
-            for observation in context.observations
-        )
-
-        if not observations:
-            observations = "No previous observations."
 
         # Build history from structured StepResult records.
         history_entries = []
@@ -261,20 +247,31 @@ class Orchestrator:
         Current step:
         Step {step.id}: {step.description}
 
-        Previous observations:
-        {observations}
-
         Previous execution attempts:
         {history}
 
         Instructions:
-        1. Focus on the current step.
-        2. Use repository tools when repository information is needed.
-        3. Base your conclusions on actual tool results.
-        4. Do not claim that an action succeeded unless you have evidence.
-        5. Clearly report what you inspected, changed, or discovered.
-        6. Report any errors or limitations honestly.
-        7. Do not attempt to execute unrelated plan steps.
+        1. Focus on completing the current step.
+        2. Treat the original user request as the authoritative
+           source of requirements for the overall task.
+        3. Preserve every explicitly requested deliverable
+           across execution steps.
+        4. Use repository tools when repository information
+           is needed.
+        5. Base conclusions on actual tool results.
+        6. Do not claim that an action succeeded unless you
+           have evidence.
+        7. Clearly report what you inspected, changed,
+           or discovered.
+        8. Report errors and limitations honestly.
+        9. Do not attempt to execute unrelated plan steps.
+        10. Before producing a final report, check that every
+            explicitly requested metric and deliverable is
+            included.
+        11. Distinguish tool-reported completeness from
+            independent verification. A successful tool
+            operation does not automatically establish
+            independent verification.
 
         Return a clear report of your work on the current step.
         """

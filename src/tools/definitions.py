@@ -137,21 +137,25 @@ WRITE_FILE_TOOL = {
     }
 }
 
+
 INVENTORY_WORKSPACE_TOOL = {
     "type": "function",
     "function": {
         "name": "inventory_workspace",
         "description": (
             "Recursively inventory the repository workspace without "
-            "following symbolic links. Returns accessible file paths, "
-            "subdirectory paths, symbolic links encountered, exact "
-            "counts, and traversal errors. Generated directories and "
-            "sensitive files are excluded. The workspace root is "
-            "included in directory_count but not in the directories "
-            "list. total_entries includes the workspace root. Use this "
-            "tool for recursive workspace inventories and exact counts. "
-            "Always check the complete field before describing the "
-            "inventory as complete."
+            "following symbolic links. Returns bounded lists of accessible "
+            "file paths, subdirectory paths, and symbolic links, together "
+            "with exact counts and traversal errors. Generated directories "
+            "and sensitive files are excluded. "
+            "The workspace root is included in directory_count but not "
+            "in the directories list. "
+            "total_entries equals file_count + directory_count. "
+            "Symbolic links are counted separately in symlink_count "
+            "and are excluded from total_entries. "
+            "Use this tool for recursive workspace inventories and exact "
+            "counts. Always inspect complete and truncated before "
+            "describing the inventory as complete."
         ),
         "parameters": {
             "type": "object",
@@ -161,16 +165,17 @@ INVENTORY_WORKSPACE_TOOL = {
                     "minimum": 1,
                     "maximum": 1000,
                     "description": (
-                        "Recursively inventory the repository workspace without "
-                        "following symbolic links. Returns bounded lists of "
-                        "accessible file paths, subdirectory paths, and symbolic "
-                        "links, together with exact total counts and traversal "
-                        "errors. The default maximum returned paths is 200; "
-                        "max_entries can be set between 1 and 1000. The workspace "
-                        "root is included in directory_count but not in the "
-                        "directories list. total_entries includes the workspace "
-                        "root. Check complete for traversal errors and truncated "
-                        "to determine whether paths were omitted from the response."
+                        "Maximum number of file, directory, and symbolic-link "
+                        "paths to return. Defaults to 200 and can be set "
+                        "between 1 and 1000. Exact counts are calculated "
+                        "regardless of this limit. "
+                        "The workspace root is included in directory_count "
+                        "but not in the directories list. "
+                        "total_entries equals file_count + directory_count, "
+                        "including the workspace root. Symbolic links are "
+                        "counted separately and excluded from total_entries. "
+                        "Check complete for traversal errors and truncated "
+                        "to determine whether paths were omitted."
                     )
                 }
             },
