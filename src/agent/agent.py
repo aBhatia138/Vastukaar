@@ -161,7 +161,8 @@ class Agent:
         self.max_iterations = max_iterations
 
     def run(self, user_input: str, 
-            telemetry: ExecutionTelemetry | None = None) -> str | None:
+            telemetry: ExecutionTelemetry | None = None,
+            step_id: int | None = None) -> str | None:
 
         if not isinstance(user_input, str) or not user_input.strip():
             raise ValueError("User input must be a non-empty string.")
@@ -170,6 +171,17 @@ class Agent:
             raise TypeError(
                 "telemetry must be an ExecutionTelemetry instance. "
             )
+
+        if step_id is not None:
+            if not isinstance(step_id, int) or isinstance(step_id, bool):
+                raise TypeError(
+                    "step_id must be an integer or None."
+                )
+
+            if step_id < 1:
+                raise ValueError(
+                    "step_id must be positive."
+                )
 
         # Step 1: Initialise conversation history.
         messages = [
@@ -214,7 +226,9 @@ class Agent:
                             context_size_bytes=context_size_bytes,
                             requested_tool_calls=0,
                             succeeded=False,
-                            error_type=type(e).__name__
+                            error_type=type(e).__name__,
+                            component="agent",
+                            step_id=step_id
                         )
                     except Exception:
                         logger.exception(
@@ -235,7 +249,9 @@ class Agent:
                         latency_seconds=request_latency,
                         context_size_bytes=context_size_bytes,
                         requested_tool_calls=len(response.tool_calls),
-                        succeeded=True
+                        succeeded=True,
+                        component="agent",
+                        step_id=step_id
                     )
 
                 except Exception:

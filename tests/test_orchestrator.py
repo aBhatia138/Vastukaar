@@ -33,8 +33,12 @@ class FakeAgent:
         self.responses = list(responses)
         self.calls = []
 
-    def run(self, user_input, telemetry=None):
-        self.calls.append(user_input)
+    def run(self, user_input, telemetry=None, step_id=None):
+        self.calls.append({
+            "user_input": user_input,
+            "telemetry": telemetry,
+            "step_id": step_id
+        })
 
         if not self.responses:
             raise RuntimeError("No more fake responses available.")

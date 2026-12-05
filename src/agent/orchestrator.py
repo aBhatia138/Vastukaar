@@ -116,6 +116,7 @@ class Orchestrator:
                     agent_response = self.agent.run(
                         step_prompt,
                         telemetry=telemetry,
+                        step_id=context.current_step_id
                     )
 
                 except Exception as exc:
