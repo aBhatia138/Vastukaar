@@ -3,6 +3,7 @@ import heapq
 import tempfile
 from pathlib import Path
 
+MAX_INVENTORY_ERRORS = 100
 
 EXCLUDED_DIRECTORIES = frozenset({
     ".git",
@@ -373,6 +374,7 @@ class RepositoryTools:
             "success": True,
         }
 
+    
     def inventory_workspace(self, max_entries: int = 200) -> dict:
         """
         Recursively inventory the workspace without following symlinks.
@@ -382,6 +384,9 @@ class RepositoryTools:
 
         The workspace root is included in directory_count but is not
         included in the directories list or max_entries limit.
+
+        Error details are bounded by MAX_INVENTORY_ERRORS, while
+        error_count tracks every error encountered.
         """
 
         if isinstance(max_entries, bool) or not isinstance(max_entries, int):
@@ -393,14 +398,55 @@ class RepositoryTools:
         file_count = 0
         subdirectory_count = 0
         symlink_count = 0
+
         errors = []
+        error_count = 0
+
+        def record_error(
+            error: OSError,
+            fallback_path=None
+        ) -> None:
+            nonlocal error_count
+
+            error_count += 1
+
+            # Retain only the first MAX_INVENTORY_ERRORS details.
+            if len(errors) >= MAX_INVENTORY_ERRORS:
+                return
+
+            error_path = error.filename or fallback_path
+
+            if error_path is None:
+                relative_path = "<workspace>"
+            else:
+                try:
+                    error_path = Path(error_path)
+
+                    if not error_path.is_absolute():
+                        error_path = self.workspace_root / error_path
+
+                    relative_path = (
+                        error_path
+                        .relative_to(self.workspace_root)
+                        .as_posix()
+                    )
+
+                except (ValueError, OSError):
+                    # Never expose paths outside the workspace.
+                    relative_path = "<outside-workspace>"
+
+            # strerror normally contains the OS error description
+            # without embedding the absolute filesystem path.
+            message = error.strerror or "Filesystem operation failed."
+
+            errors.append({
+                "path": relative_path,
+                "error": type(error).__name__,
+                "message": message
+            })
 
         def handle_walk_error(error: OSError) -> None:
-            errors.append({
-                "path": str(error.filename or self.workspace_root),
-                "error": type(error).__name__,
-                "message": str(error)
-            })
+            record_error(error)
 
         def discover_entries():
             nonlocal file_count
@@ -467,11 +513,10 @@ class RepositoryTools:
                             continue
 
                     except OSError as error:
-                        errors.append({
-                            "path": relative_path,
-                            "error": type(error).__name__,
-                            "message": str(error)
-                        })
+                        record_error(
+                            error,
+                            fallback_path=file_path
+                        )
                         continue
 
                     file_count += 1
@@ -529,7 +574,10 @@ class RepositoryTools:
             "returned_entry_count": returned_entry_count,
             "omitted_entry_count": omitted_entry_count,
 
-            "complete": len(errors) == 0,
+            "complete": error_count == 0,
             "truncated": omitted_entry_count > 0,
+
+            "error_count": error_count,
+            "errors_truncated": error_count > len(errors),
             "errors": errors
         }

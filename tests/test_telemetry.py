@@ -502,3 +502,192 @@ def test_rejects_invalid_step_id():
             requested_tool_calls=0,
             step_id=True
         )
+
+def test_tool_call_fingerprint_ignores_dictionary_key_order():
+
+    telemetry = ExecutionTelemetry()
+
+    telemetry.record_tool_call(
+        name="search_files",
+        arguments={
+            "query": "GroqProvider",
+            "max_results": 10
+        },
+        duration_seconds=0.1,
+        succeeded=True
+    )
+
+    telemetry.record_tool_call(
+        name="search_files",
+        arguments={
+            "max_results": 10,
+            "query": "GroqProvider"
+        },
+        duration_seconds=0.1,
+        succeeded=True
+    )
+
+    assert telemetry.tool_calls[0].repeated is False
+    assert telemetry.tool_calls[1].repeated is True
+
+def test_failed_tool_call_is_still_counted_as_repeated():
+
+    telemetry = ExecutionTelemetry()
+
+    arguments = {"path": "missing.py"}
+
+    telemetry.record_tool_call(
+        name="read_file",
+        arguments=arguments,
+        duration_seconds=0.1,
+        succeeded=False,
+        error_type="FileNotFoundError"
+    )
+
+    telemetry.record_tool_call(
+        name="read_file",
+        arguments=arguments,
+        duration_seconds=0.1,
+        succeeded=True
+    )
+
+    assert telemetry.tool_calls[0].repeated is False
+    assert telemetry.tool_calls[1].repeated is True
+
+def test_summary_includes_failed_llm_requests_and_repeated_calls():
+
+    telemetry = ExecutionTelemetry()
+
+    telemetry.record_llm_request(
+        iteration=1,
+        latency_seconds=1.0,
+        context_size_bytes=100,
+        requested_tool_calls=1,
+        succeeded=True
+    )
+
+    telemetry.record_llm_request(
+        iteration=2,
+        latency_seconds=2.0,
+        context_size_bytes=200,
+        requested_tool_calls=0,
+        succeeded=False,
+        error_type="RuntimeError"
+    )
+
+    arguments = {"path": "src/main.py"}
+
+    telemetry.record_tool_call(
+        name="read_file",
+        arguments=arguments,
+        duration_seconds=0.1,
+        succeeded=True
+    )
+
+    telemetry.record_tool_call(
+        name="read_file",
+        arguments=arguments,
+        duration_seconds=0.2,
+        succeeded=False,
+        error_type="FileNotFoundError"
+    )
+
+    summary = telemetry.summary()
+
+    assert summary["llm_request_count"] == 2
+    assert summary["failed_llm_request_count"] == 1
+
+    assert summary["tool_call_count"] == 2
+    assert summary["failed_tool_call_count"] == 1
+    assert summary["repeated_tool_call_count"] == 1
+
+def test_finish_stops_execution_duration_and_is_idempotent(monkeypatch):
+
+    import src.agent.telemetry as telemetry_module
+
+    telemetry = ExecutionTelemetry()
+
+    # Explicitly control the starting timestamp.
+    telemetry._started_at = 100.0
+
+    # Mock the performance counter used by finish().
+    monkeypatch.setattr(
+        telemetry_module,
+        "perf_counter",
+        lambda: 105.0
+    )
+
+    telemetry.finish()
+
+    first_duration = telemetry.total_duration_seconds
+
+    # A second finish must not change the recorded finish time.
+    telemetry.finish()
+
+    second_duration = telemetry.total_duration_seconds
+
+    assert first_duration == 5.0
+    assert second_duration == 5.0
+
+def test_agent_continues_when_llm_telemetry_recording_fails():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content="Task completed.",
+            tool_calls=[]
+        )
+    ])
+
+    registry = FakeToolRegistry()
+    telemetry = ExecutionTelemetry()
+
+    def failing_record(*args, **kwargs):
+        raise RuntimeError("Telemetry failure.")
+
+    telemetry.record_llm_request = failing_record
+
+    agent = Agent(provider, registry)
+
+    result = agent.run(
+        "Complete a simple task.",
+        telemetry=telemetry
+    )
+
+    assert result == "Task completed."
+
+def test_agent_continues_when_tool_telemetry_recording_fails():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_1",
+                    name="read_file",
+                    arguments={"path": "src/main.py"}
+                )
+            ]
+        ),
+        LLMResponse(
+            content="File inspected.",
+            tool_calls=[]
+        )
+    ])
+
+    registry = FakeToolRegistry()
+    telemetry = ExecutionTelemetry()
+
+    def failing_record(*args, **kwargs):
+        raise RuntimeError("Telemetry failure.")
+
+    telemetry.record_tool_call = failing_record
+
+    agent = Agent(provider, registry)
+
+    result = agent.run(
+        "Read src/main.py.",
+        telemetry=telemetry
+    )
+
+    assert result == "File inspected."
+    assert len(registry.executed_calls) == 1

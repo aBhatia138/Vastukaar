@@ -9,7 +9,10 @@ from src.agent.planner import (
     PlanGenerationError,
     Planner,
 )
+from src.agent.telemetry import ExecutionTelemetry
+
 from src.llm.models import LLMResponse
+
 
 
 class FakeLLMProvider:
@@ -220,8 +223,6 @@ def test_planner_rejects_circular_dependencies():
     with pytest.raises(InvalidPlanError):
         planner.create_plan("Implement a calculator")
 
-from src.agent.telemetry import ExecutionTelemetry
-
 
 def test_planner_records_successful_llm_request():
     planner, _ = create_planner(
@@ -331,4 +332,97 @@ def test_planner_includes_efficiency_guidelines_in_system_prompt():
     assert "Do not repeat repository inspections" in system_prompt
     assert "Prefer fewer meaningful steps" in system_prompt
     assert "Never sacrifice necessary testing or reliability" in system_prompt
+
+
+def test_planner_rejects_non_sequential_step_ids():
+    planner, _ = create_planner(
+        json.dumps({
+            "goal": "Implement a calculator",
+            "steps": [
+                {
+                    "id": 1,
+                    "description": "Inspect repository",
+                    "depends_on": []
+                },
+                {
+                    "id": 3,
+                    "description": "Implement calculator",
+                    "depends_on": [1]
+                }
+            ]
+        })
+    )
+
+    with pytest.raises(
+        InvalidPlanError,
+        match="sequential step IDs"
+    ):
+        planner.create_plan("Implement a calculator")
+
+
+def test_planner_rejects_invalid_provider_response():
+    class InvalidResponseProvider:
+        def generate(self, messages, tools=None):
+            return {"content": "Invalid response"}
+
+    planner = Planner(InvalidResponseProvider())
+
+    with pytest.raises(
+        PlanGenerationError,
+        match="invalid response object"
+    ):
+        planner.create_plan("Implement a calculator")
+
+
+def test_planner_returns_valid_plan_when_telemetry_fails():
+    class FailingTelemetry(ExecutionTelemetry):
+        def record_llm_request(self, **kwargs):
+            raise RuntimeError("Telemetry unavailable")
+
+    planner, _ = create_planner(
+        json.dumps({
+            "goal": "Implement a calculator",
+            "steps": [
+                {
+                    "id": 1,
+                    "description": "Implement calculator",
+                    "depends_on": []
+                }
+            ]
+        })
+    )
+
+    telemetry = FailingTelemetry()
+
+    plan = planner.create_plan(
+        "Implement a calculator",
+        telemetry=telemetry
+    )
+
+    assert plan.goal == "Implement a calculator"
+    assert len(plan.steps) == 1
+    assert plan.steps[0].id == 1
+
+
+def test_planner_preserves_provider_exception_when_telemetry_fails():
+    class FailingProvider:
+        def generate(self, messages, tools=None):
+            raise RuntimeError("Original provider failure")
+
+    class FailingTelemetry(ExecutionTelemetry):
+        def record_llm_request(self, **kwargs):
+            raise ValueError("Telemetry failure")
+
+    planner = Planner(FailingProvider())
+    telemetry = FailingTelemetry()
+
+    with pytest.raises(
+        RuntimeError,
+        match="Original provider failure"
+    ):
+        planner.create_plan(
+            "Implement a calculator",
+            telemetry=telemetry
+        )
+
 

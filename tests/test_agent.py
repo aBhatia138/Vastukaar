@@ -5,7 +5,6 @@ import pytest
 from src.tools.registry import ToolRegistry
 from src.tools.repository import RepositoryTools
 
-from src.agent.agent import SYSTEM_PROMPT
 from src.llm.models import LLMResponse, ToolCall
 from src.agent.agent import Agent, AgentExecutionLimitError
 
@@ -259,7 +258,7 @@ def test_agent_rejects_empty_user_input():
 
     assert len(provider.calls) == 0
 
-def test_agent__rejects_invalid_iterations_limit():
+def test_agent_rejects_invalid_iterations_limit():
 
     provider = FakeLLMProvider([])
     registry = FakeToolRegistry()

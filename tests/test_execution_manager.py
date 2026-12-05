@@ -198,3 +198,22 @@ def test_plan_is_terminal_after_failure_blocks_dependents():
 
     assert manager.is_complete() is False
     assert manager.is_terminal() is True
+
+def test_failed_step_cannot_be_restarted():
+    manager = ExecutionManager(create_plan())
+
+    manager.start_step(1)
+    manager.fail_step(1)
+
+    with pytest.raises(ValueError):
+        manager.start_step(1)
+
+
+def test_completed_step_cannot_be_restarted():
+    manager = ExecutionManager(create_plan())
+
+    manager.start_step(1)
+    manager.complete_step(1)
+
+    with pytest.raises(ValueError):
+        manager.start_step(1)

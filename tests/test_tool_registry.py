@@ -131,11 +131,12 @@ def test_registry_rejects_missing_write_file_arguments(tool_registry):
             }
         )
 
+
 class TestInventoryWorkspace:
 
     def test_inventory_workspace_is_registered(
-            self,
-            repository_tools
+        self,
+        repository_tools
     ):
         registry = ToolRegistry(repository_tools)
 
@@ -147,7 +148,9 @@ class TestInventoryWorkspace:
             "Vastukaar test workspace",
             encoding="utf-8"
         )
+
         (tmp_path / "src").mkdir()
+
         (tmp_path / "src" / "main.py").write_text(
             "print('Hello')",
             encoding="utf-8"
@@ -163,16 +166,75 @@ class TestInventoryWorkspace:
 
         assert result["files"] == ["README.md", "src/main.py"]
         assert result["directories"] == ["src"]
+        assert result["symlinks"] == []
+
         assert result["file_count"] == 2
         assert result["subdirectory_count"] == 1
         assert result["directory_count"] == 2
+        assert result["symlink_count"] == 0
         assert result["total_entries"] == 4
+
+        assert result["returned_entry_count"] == 3
+        assert result["omitted_entry_count"] == 0
+
         assert result["complete"] is True
+        assert result["truncated"] is False
+        assert result["error_count"] == 0
+        assert result["errors_truncated"] is False
         assert result["errors"] == []
 
+    def test_inventory_workspace_uses_default_max_entries(
+        self,
+        tmp_path
+    ):
+        for index in range(205):
+            (tmp_path / f"file_{index:03}.txt").write_text(
+                "test",
+                encoding="utf-8"
+            )
+
+        registry = ToolRegistry(
+            RepositoryTools(str(tmp_path))
+        )
+
+        result = registry.execute_tool(
+            "inventory_workspace",
+            {}
+        )
+
+        assert result["file_count"] == 205
+        assert result["returned_entry_count"] == 200
+        assert result["omitted_entry_count"] == 5
+        assert result["truncated"] is True
+
+    def test_inventory_workspace_respects_custom_max_entries(
+        self,
+        tmp_path
+    ):
+        for index in range(5):
+            (tmp_path / f"file_{index}.txt").write_text(
+                "test",
+                encoding="utf-8"
+            )
+
+        registry = ToolRegistry(
+            RepositoryTools(str(tmp_path))
+        )
+
+        result = registry.execute_tool(
+            "inventory_workspace",
+            {"max_entries": 2}
+        )
+
+        assert result["file_count"] == 5
+        assert result["returned_entry_count"] == 2
+        assert result["omitted_entry_count"] == 3
+        assert len(result["files"]) == 2
+        assert result["truncated"] is True
+
     def test_inventory_workspace_rejects_unexpected_arguments(
-            self,
-            repository_tools
+        self,
+        repository_tools
     ):
         registry = ToolRegistry(repository_tools)
 
@@ -185,14 +247,61 @@ class TestInventoryWorkspace:
             )
 
     def test_inventory_workspace_rejects_excessive_max_entries(
-        self, repository_tools
+        self,
+        repository_tools
     ):
         registry = ToolRegistry(repository_tools)
 
         with pytest.raises(ValidationError):
             registry.execute_tool(
-                tool_name="inventory_workspace",
-                arguments={"max_entries": 1001}
+                "inventory_workspace",
+                {"max_entries": 1001}
             )
 
+    def test_inventory_workspace_rejects_zero_max_entries(
+        self,
+        repository_tools
+    ):
+        registry = ToolRegistry(repository_tools)
 
+        with pytest.raises(ValidationError):
+            registry.execute_tool(
+                "inventory_workspace",
+                {"max_entries": 0}
+            )
+
+    def test_inventory_workspace_rejects_boolean_max_entries(
+        self,
+        repository_tools
+    ):
+        registry = ToolRegistry(repository_tools)
+
+        with pytest.raises(ValidationError):
+            registry.execute_tool(
+                "inventory_workspace",
+                {"max_entries": True}
+            )
+
+    def test_inventory_workspace_rejects_string_max_entries(
+        self,
+        repository_tools
+    ):
+        registry = ToolRegistry(repository_tools)
+
+        with pytest.raises(ValidationError):
+            registry.execute_tool(
+                "inventory_workspace",
+                {"max_entries": "100"}
+            )
+
+    def test_inventory_workspace_rejects_integral_float_max_entries(
+        self,
+        repository_tools
+    ):
+        registry = ToolRegistry(repository_tools)
+
+        with pytest.raises(TypeError):
+            registry.execute_tool(
+                "inventory_workspace",
+                {"max_entries": 100.0}
+            )

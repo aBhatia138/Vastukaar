@@ -1,4 +1,5 @@
 import json
+import logging 
 from time import perf_counter
 
 from jsonschema import validate
@@ -8,6 +9,8 @@ from src.agent.models import PlanStep, TaskPlan
 from src.agent.telemetry import ExecutionTelemetry
 from src.llm.base import LLMProvider
 from src.llm.models import LLMResponse 
+
+logger = logging.getLogger(__name__)
 
 
 PLAN_SCHEMA = {
@@ -153,19 +156,36 @@ class InvalidPlanError(Exception):
 
 class Planner:
 
+    def _record_telemetry(self, telemetry, **kwargs):
+        if telemetry is None:
+            return 
+
+        try:
+            telemetry.record_llm_request(**kwargs)
+
+        except Exception as e:
+            logger.exception(
+                "Failed to record Planner LLM request telemetry. "
+            )
+
     def __init__(self, llm_provider: LLMProvider):
         self.llm_provider = llm_provider
 
-    def create_plan(self, user_request: str, 
-                    telemetry: ExecutionTelemetry | None = None):
+    def create_plan(
+        self,
+        user_request: str,
+        telemetry: ExecutionTelemetry | None = None
+    ):
         if not isinstance(user_request, str) or not user_request.strip():
             raise ValueError(
-                "User request must be a non-empty string. "
+                "User request must be a non-empty string."
             )
 
-        if telemetry is not None and not isinstance(telemetry, ExecutionTelemetry):
+        if telemetry is not None and not isinstance(
+            telemetry, ExecutionTelemetry
+        ):
             raise TypeError(
-                "telemetry must be an ExecutionTelemetry instance or None. "
+                "telemetry must be an ExecutionTelemetry instance or None."
             )
 
         messages = [
@@ -188,61 +208,87 @@ class Planner:
 
         started_at = perf_counter()
 
+        # --------------------------------------------------
+        # 1. Invoke the planning LLM
+        # --------------------------------------------------
+
         try:
             response = self.llm_provider.generate(messages=messages)
 
         except Exception as exc:
             latency_seconds = perf_counter() - started_at
 
-            if telemetry is not None:
-                telemetry.record_llm_request(
-                    iteration=1,
-                    latency_seconds=latency_seconds,
-                    context_size_bytes=context_size_bytes,
-                    requested_tool_calls=0,
-                    succeeded=False,
-                    error_type=type(exc).__name__,
-                    component="planner",
-                    step_id=None
-                )
-
-            raise
-
-        if not isinstance(response, LLMResponse):
-            raise PlanGenerationError(
-                "The planning provider returned an invalid reponse object. "
-            )
-
-        latency_seconds = perf_counter() - started_at
-
-        if telemetry is not None:
-            telemetry.record_llm_request(
+            self._record_telemetry(
+                telemetry,
                 iteration=1,
                 latency_seconds=latency_seconds,
                 context_size_bytes=context_size_bytes,
                 requested_tool_calls=0,
-                succeeded=True,
+                succeeded=False,
+                error_type=type(exc).__name__,
                 component="planner",
                 step_id=None
             )
 
+            raise
+
+        # --------------------------------------------------
+        # 2. Record successful provider invocation
+        # --------------------------------------------------
+
+        latency_seconds = perf_counter() - started_at
+
+        requested_tool_calls = (
+            len(response.tool_calls)
+            if isinstance(response, LLMResponse)
+            else 0
+        )
+
+        self._record_telemetry(
+            telemetry,
+            iteration=1,
+            latency_seconds=latency_seconds,
+            context_size_bytes=context_size_bytes,
+            requested_tool_calls=requested_tool_calls,
+            succeeded=True,
+            component="planner",
+            step_id=None
+        )
+
+        # --------------------------------------------------
+        # 3. Validate the provider response
+        # --------------------------------------------------
+
+        if not isinstance(response, LLMResponse):
+            raise PlanGenerationError(
+                "The planning provider returned an invalid response object."
+            )
+
         if response.tool_calls:
             raise PlanGenerationError(
-                "The planning model returned tool calls instead of a plan. "
+                "The planning model returned tool calls instead of a plan."
             )
 
         if not isinstance(response.content, str) or not response.content.strip():
             raise PlanGenerationError(
-                "The planning model returned an empty response. "
+                "The planning model returned an empty response."
             )
+
+        # --------------------------------------------------
+        # 4. Parse the generated JSON
+        # --------------------------------------------------
 
         try:
             plan_data = json.loads(response.content)
 
         except json.JSONDecodeError as e:
             raise PlanGenerationError(
-                "The planning model returned invalid JSON. "
+                "The planning model returned invalid JSON."
             ) from e
+
+        # --------------------------------------------------
+        # 5. Validate the JSON against the plan schema
+        # --------------------------------------------------
 
         try:
             validate(
@@ -254,6 +300,26 @@ class Planner:
             raise InvalidPlanError(
                 f"Generated plan does not match required schema: {e.message}"
             ) from e
+
+        # --------------------------------------------------
+        # 6. Enforce sequential step IDs
+        # --------------------------------------------------
+
+        step_ids = [
+            step["id"]
+            for step in plan_data["steps"]
+        ]
+
+        expected_step_ids = list(range(1, len(step_ids) + 1))
+
+        if step_ids != expected_step_ids:
+            raise InvalidPlanError(
+                "Generated plan must use sequential step IDs beginning at 1."
+            )
+
+        # --------------------------------------------------
+        # 7. Construct and validate the TaskPlan
+        # --------------------------------------------------
 
         try:
             steps = [

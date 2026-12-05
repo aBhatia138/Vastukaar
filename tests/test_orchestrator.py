@@ -13,7 +13,7 @@ from src.agent.results import (
     VerificationStatus,
 )
 
-from src.agent.orchestrator import Orchestrator, OrchestrationStatus
+from src.agent.orchestrator import Orchestrator
 
 
 class FakePlanner:
@@ -447,95 +447,6 @@ def test_original_user_request_is_preserved_in_every_step_prompt():
 
     for prompt in agent.calls:
         assert original_request in prompt
-
-    assert "authoritative" in agent.calls[0].lower()
-    assert "explicitly requested deliverable" in (
-        agent.calls[0].lower()
-    )
-
-
-def test_previous_agent_response_is_preserved_for_later_steps():
-    planner = FakePlanner(create_plan())
-
-    first_response = (
-        "The workspace contains 6 files and 5 subdirectories."
-    )
-
-    agent = FakeAgent([
-        first_response,
-        "Tests identified.",
-        "Dependencies inspected.",
-    ])
-
-    orchestrator = Orchestrator(planner, agent)
-    orchestrator.run("Inspect my repository.")
-
-    # The second step must receive the first step's result.
-    second_prompt = agent.calls[1]
-
-    assert first_response in second_prompt
-
-
-def test_previous_agent_response_is_not_duplicated_in_prompt():
-    planner = FakePlanner(create_plan())
-
-    first_response = (
-        "The workspace contains 6 files and 5 subdirectories."
-    )
-
-    agent = FakeAgent([
-        first_response,
-        "Tests identified.",
-        "Dependencies inspected.",
-    ])
-
-    orchestrator = Orchestrator(planner, agent)
-    orchestrator.run("Inspect my repository.")
-
-    second_prompt = agent.calls[1]
-
-    # The response should appear once through structured history,
-    # not again through a duplicated observation.
-    assert second_prompt.count(first_response) == 1
-
-
-def test_step_prompt_distinguishes_completeness_from_verification():
-    planner = FakePlanner(create_plan())
-    agent = FakeAgent([
-        "Repository inspected.",
-        "Tests identified.",
-        "Dependencies inspected.",
-    ])
-
-    orchestrator = Orchestrator(planner, agent)
-    orchestrator.run("Inspect my repository.")
-
-    prompt = agent.calls[0].lower()
-
-    assert "independent verification" in prompt
-    assert "does not automatically establish" in prompt
-
-
-def test_original_user_request_is_preserved_in_every_step_prompt():
-    original_request = (
-        "Inventory the workspace and report the exact number "
-        "of files, subdirectories, and total directories."
-    )
-
-    planner = FakePlanner(create_plan())
-    agent = FakeAgent([
-        "Workspace inspected.",
-        "Tests identified.",
-        "Dependencies inspected.",
-    ])
-
-    orchestrator = Orchestrator(planner, agent)
-    orchestrator.run(original_request)
-
-    assert len(agent.calls) == 3
-
-    for prompt in agent.calls:
-        assert original_request in prompt
         assert "authoritative" in prompt
         assert "explicitly requested deliverable" in prompt
 
@@ -597,4 +508,23 @@ def test_step_prompt_distinguishes_completeness_from_verification():
 
     assert "independent verification" in prompt
     assert "does not automatically establish" in prompt
+
+@pytest.mark.parametrize("budget", [0, -1])
+def test_orchestrator_rejects_non_positive_agent_call_budget(budget):
+    with pytest.raises(ValueError):
+        Orchestrator(
+            planner=FakePlanner(create_plan()),
+            agent=FakeAgent([]),
+            max_agent_calls=budget,
+        )
+
+
+@pytest.mark.parametrize("budget", [True, False, 1.5, "5"])
+def test_orchestrator_rejects_non_integer_agent_call_budget(budget):
+    with pytest.raises(TypeError):
+        Orchestrator(
+            planner=FakePlanner(create_plan()),
+            agent=FakeAgent([]),
+            max_agent_calls=budget,
+        )
 

@@ -137,7 +137,6 @@ WRITE_FILE_TOOL = {
     }
 }
 
-
 INVENTORY_WORKSPACE_TOOL = {
     "type": "function",
     "function": {
@@ -146,16 +145,25 @@ INVENTORY_WORKSPACE_TOOL = {
             "Recursively inventory the repository workspace without "
             "following symbolic links. Returns bounded lists of accessible "
             "file paths, subdirectory paths, and symbolic links, together "
-            "with exact counts and traversal errors. Generated directories "
-            "and sensitive files are excluded. "
+            "with counts and traversal errors. Generated directories and "
+            "sensitive files are excluded. "
             "The workspace root is included in directory_count but not "
             "in the directories list. "
             "total_entries equals file_count + directory_count. "
             "Symbolic links are counted separately in symlink_count "
             "and are excluded from total_entries. "
-            "Use this tool for recursive workspace inventories and exact "
-            "counts. Always inspect complete and truncated before "
-            "describing the inventory as complete."
+            "Counts describe the successfully inspected portions of the "
+            "workspace. If complete is false, traversal or inspection "
+            "errors occurred and counts may be partial. "
+            "The returned path lists are bounded by max_entries. "
+            "truncated indicates that some discovered paths were omitted. "
+            "error_count reports the total number of encountered errors. "
+            "errors contains at most 100 error details. "
+            "errors_truncated indicates that additional error details "
+            "were omitted from the response. "
+            "Always inspect complete, truncated, and errors_truncated "
+            "before describing the inventory as complete. "
+            "Use this tool for recursive workspace inventories and counts."
         ),
         "parameters": {
             "type": "object",
@@ -167,15 +175,18 @@ INVENTORY_WORKSPACE_TOOL = {
                     "description": (
                         "Maximum number of file, directory, and symbolic-link "
                         "paths to return. Defaults to 200 and can be set "
-                        "between 1 and 1000. Exact counts are calculated "
-                        "regardless of this limit. "
+                        "between 1 and 1000. "
+                        "Counts are calculated across the accessible "
+                        "workspace regardless of this limit, unless "
+                        "filesystem errors prevent complete traversal. "
                         "The workspace root is included in directory_count "
                         "but not in the directories list. "
                         "total_entries equals file_count + directory_count, "
-                        "including the workspace root. Symbolic links are "
-                        "counted separately and excluded from total_entries. "
+                        "including the workspace root. "
+                        "Symbolic links are counted separately and excluded "
+                        "from total_entries. "
                         "Check complete for traversal errors and truncated "
-                        "to determine whether paths were omitted."
+                        "for omitted paths."
                     )
                 }
             },

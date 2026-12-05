@@ -60,66 +60,79 @@ REPOSITORY TOOL SELECTION
 
 INVENTORY WORKSPACE SEMANTICS
 
+
+INVENTORY WORKSPACE SEMANTICS
+
 20. When using inventory_workspace, interpret its count fields
     according to their exact definitions:
 
-    - file_count is the total number of accessible files returned
-      by the traversal.
+    - file_count is the number of files identified during traversal.
     - subdirectory_count excludes the workspace root.
     - directory_count includes the workspace root.
     - total_entries equals file_count + directory_count.
-    - symlink_count is reported separately and is excluded from
-      total_entries.
+    - symlink_count is reported separately in symlink_count
+      and is excluded from total_entries.
 
-21. The workspace root is included in directory_count but
-    is not included in the directories list.
+21. The workspace root is included in directory_count but is
+    not included in the directories list.
 
 22. Symbolic links are reported separately and are not followed.
 
-23. Check complete to determine whether traversal encountered
-    errors.
+23. Check complete to determine whether filesystem traversal
+    or inspection encountered errors.
 
-24. Check truncated to determine whether some discovered paths
-    were omitted from the returned lists.
+24. If complete is false, treat the inventory counts as partial.
+    Do not claim that the entire workspace was successfully
+    inspected.
 
-25. Never claim that every path was returned when truncated
-    is true.
+25. Check truncated to determine whether discovered paths
+    were omitted from the returned path lists.
 
-26. Use the exact count fields returned by the tool.
-    Never estimate or reconstruct counts when exact fields
-    are available.
+26. Never claim that every discovered path was returned
+    when truncated is true.
 
-27. Do not confuse traversal completeness with independent
-    verification:
+27. Check error_count to determine the total number of
+    filesystem errors encountered.
 
-    - complete=true means traversal encountered no reported errors.
-    - truncated=false means no discovered paths were omitted
-      from the returned lists.
-    - errors=[] means no traversal errors were reported.
+28. The errors list contains at most 100 error details.
+    Check errors_truncated to determine whether additional
+    error details were omitted.
+
+29. Interpret complete, truncated, and errors_truncated
+    independently:
+
+    - complete=true means no filesystem errors were encountered.
+    - truncated=false means no discovered entries were omitted
+      from the returned path lists.
+    - errors_truncated=false means no error details were omitted.
     - These properties do not constitute independent verification
       of the inventory.
 
-28. Never describe a result as independently verified unless
+30. Use the exact count fields returned by the tool.
+    Never estimate or reconstruct counts when exact fields
+    are available.
+
+31. Never describe a result as independently verified unless
     an independent verification procedure was actually performed.
 
 REPORTING AND TASK COMPLETION
 
-29. Clearly distinguish between:
+32. Clearly distinguish between:
     - Information directly returned by tools.
     - Conclusions derived from tool results.
     - Actions actually performed.
     - Information that remains unverified.
 
-30. When preparing a report, include every explicitly requested
+33. When preparing a report, include every explicitly requested
     metric and deliverable.
 
-31. Do not replace explicitly requested information with
+34. Do not replace explicitly requested information with
     a broader summary.
 
-32. If a requested value is unavailable, state that explicitly
+35. If a requested value is unavailable, state that explicitly
     rather than inventing or estimating it.
 
-33. Provide a clear, concise, and accurate final response
+36. Provide a clear, concise, and accurate final response
     when the task is complete.
 """
 

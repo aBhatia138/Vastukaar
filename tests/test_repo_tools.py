@@ -498,6 +498,7 @@ def test_search_files_excludes_sensitive_extensions(
     assert results == []
 
 
+
 class TestWorkspaceInventory:
 
     def test_inventory_counts_files_and_directories(self, tmp_path):
@@ -510,7 +511,6 @@ class TestWorkspaceInventory:
         (tmp_path / "tests" / "test_main.py").write_text("test")
 
         tools = RepositoryTools(str(tmp_path))
-
         result = tools.inventory_workspace()
 
         assert result["file_count"] == 3
@@ -520,15 +520,15 @@ class TestWorkspaceInventory:
 
         assert result["complete"] is True
         assert result["errors"] == []
+        assert result["error_count"] == 0
+        assert result["errors_truncated"] is False
 
     def test_inventory_returns_relative_paths(self, tmp_path):
         source = tmp_path / "src"
         source.mkdir()
-
         (source / "main.py").write_text("test")
 
         tools = RepositoryTools(str(tmp_path))
-
         result = tools.inventory_workspace()
 
         assert result["files"] == ["src/main.py"]
@@ -543,7 +543,6 @@ class TestWorkspaceInventory:
         (tmp_path / "main.py").write_text("test")
 
         tools = RepositoryTools(str(tmp_path))
-
         result = tools.inventory_workspace()
 
         assert result["files"] == ["main.py"]
@@ -557,18 +556,13 @@ class TestWorkspaceInventory:
         (tmp_path / "main.py").write_text("test")
 
         tools = RepositoryTools(str(tmp_path))
-
         result = tools.inventory_workspace()
 
-        assert result["files"] == [
-            ".env.example",
-            "main.py"
-        ]
+        assert result["files"] == [".env.example", "main.py"]
         assert result["file_count"] == 2
 
     def test_inventory_empty_workspace(self, tmp_path):
         tools = RepositoryTools(str(tmp_path))
-
         result = tools.inventory_workspace()
 
         assert result["files"] == []
@@ -584,16 +578,11 @@ class TestWorkspaceInventory:
             (tmp_path / name).write_text("test")
 
         tools = RepositoryTools(str(tmp_path))
-
         result = tools.inventory_workspace()
 
         assert result["files"] == sorted(result["files"])
-        assert result["directories"] == sorted(
-            result["directories"]
-        )
-        assert result["symlinks"] == sorted(
-            result["symlinks"]
-        )
+        assert result["directories"] == sorted(result["directories"])
+        assert result["symlinks"] == sorted(result["symlinks"])
 
     def test_inventory_reports_file_symlinks_without_following_them(
         self,
@@ -610,12 +599,12 @@ class TestWorkspaceInventory:
             pytest.skip("Symlink creation is not supported.")
 
         tools = RepositoryTools(str(tmp_path))
-
         result = tools.inventory_workspace()
 
         assert result["files"] == ["original.py"]
         assert result["symlinks"] == ["linked.py"]
         assert result["file_count"] == 1
+        assert result["symlink_count"] == 1
         assert result["complete"] is True
 
     def test_inventory_does_not_follow_directory_symlinks(
@@ -631,12 +620,14 @@ class TestWorkspaceInventory:
         symlink = tmp_path / "external_directory"
 
         try:
-            symlink.symlink_to(outside_directory, target_is_directory=True)
+            symlink.symlink_to(
+                outside_directory,
+                target_is_directory=True
+            )
         except (OSError, NotImplementedError):
             pytest.skip("Symlink creation is not supported.")
 
         tools = RepositoryTools(str(tmp_path))
-
         result = tools.inventory_workspace()
 
         assert result["files"] == []
@@ -644,9 +635,9 @@ class TestWorkspaceInventory:
         assert result["symlinks"] == ["external_directory"]
         assert result["file_count"] == 0
         assert result["subdirectory_count"] == 0
+        assert result["symlink_count"] == 1
         assert result["complete"] is True
 
-    
     def test_inventory_reports_traversal_errors(
         self,
         tmp_path,
@@ -662,11 +653,10 @@ class TestWorkspaceInventory:
         ):
             if onerror is not None:
                 error = PermissionError(
+                    13,
                     "Permission denied",
                     str(tmp_path / "restricted")
                 )
-
-                error.filename = str(tmp_path / "restricted")
 
                 onerror(error)
 
@@ -680,30 +670,28 @@ class TestWorkspaceInventory:
         result = tools.inventory_workspace()
 
         assert result["complete"] is False
+        assert result["error_count"] == 1
         assert len(result["errors"]) == 1
+        assert result["errors_truncated"] is False
         assert result["errors"][0]["error"] == "PermissionError"
-        assert result["errors"][0]["path"] == str(
-            tmp_path / "restricted"
-        )
+        assert result["errors"][0]["path"] == "restricted"
 
-        def test_inventory_respects_max_entries(self, tmp_path):
-            for index in range(10):
-                (tmp_path / f"file_{index}.txt").write_text(
-                    "test",
-                    encoding="utf-8"
-                )
+    def test_inventory_respects_max_entries(self, tmp_path):
+        for index in range(10):
+            (tmp_path / f"file_{index}.txt").write_text(
+                "test",
+                encoding="utf-8"
+            )
 
-            repository_tools = RepositoryTools(str(tmp_path))
+        tools = RepositoryTools(str(tmp_path))
+        result = tools.inventory_workspace(max_entries=3)
 
-            result = repository_tools.inventory_workspace(max_entries=3)
-
-            assert result["file_count"] == 10
-            assert result["returned_entry_count"] == 3
-            assert result["omitted_entry_count"] == 7
-            assert len(result["files"]) == 3
-            assert result["truncated"] is True
-            assert result["complete"] is True
-
+        assert result["file_count"] == 10
+        assert result["returned_entry_count"] == 3
+        assert result["omitted_entry_count"] == 7
+        assert len(result["files"]) == 3
+        assert result["truncated"] is True
+        assert result["complete"] is True
 
     def test_inventory_default_limit_is_200(self, tmp_path):
         for index in range(205):
@@ -712,9 +700,8 @@ class TestWorkspaceInventory:
                 encoding="utf-8"
             )
 
-        repository_tools = RepositoryTools(str(tmp_path))
-
-        result = repository_tools.inventory_workspace()
+        tools = RepositoryTools(str(tmp_path))
+        result = tools.inventory_workspace()
 
         assert result["file_count"] == 205
         assert result["returned_entry_count"] == 200
@@ -722,18 +709,69 @@ class TestWorkspaceInventory:
         assert result["truncated"] is True
         assert result["complete"] is True
 
-
     def test_inventory_rejects_invalid_max_entries(self, tmp_path):
-        repository_tools = RepositoryTools(str(tmp_path))
+        tools = RepositoryTools(str(tmp_path))
 
         with pytest.raises(ValueError):
-            repository_tools.inventory_workspace(max_entries=0)
+            tools.inventory_workspace(max_entries=0)
 
         with pytest.raises(ValueError):
-            repository_tools.inventory_workspace(max_entries=1001)
+            tools.inventory_workspace(max_entries=1001)
 
         with pytest.raises(TypeError):
-            repository_tools.inventory_workspace(max_entries=True)
+            tools.inventory_workspace(max_entries=True)
+
+    
+    def test_inventory_bounds_error_details(
+        self,
+        tmp_path,
+        monkeypatch
+    ):
+        tools = RepositoryTools(str(tmp_path))
+
+        def failing_walk(
+            top,
+            topdown=True,
+            followlinks=False,
+            onerror=None
+        ):
+            for index in range(105):
+                error = PermissionError(
+                    13,
+                    "Permission denied",
+                    str(tmp_path / f"restricted_{index}")
+                )
+
+                onerror(error)
+
+            yield str(tmp_path), [], []
+
+        monkeypatch.setattr(
+            "src.tools.repository.os.walk",
+            failing_walk
+        )
+
+        result = tools.inventory_workspace()
+
+        assert result["complete"] is False
+
+        # All errors must be counted.
+        assert result["error_count"] == 105
+
+        # Only the first 100 error details should be retained.
+        assert len(result["errors"]) == 100
+
+        assert result["errors_truncated"] is True
+
+        # Error paths must be workspace-relative.
+        assert result["errors"][0]["path"] == "restricted_0"
+
+        # Absolute workspace paths must not leak into error details.
+        for error in result["errors"]:
+            assert str(tmp_path) not in error["path"]
+            assert str(tmp_path) not in error["message"]
+
+
 
 
 
