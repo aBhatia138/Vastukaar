@@ -9,6 +9,7 @@ from src.agent.results import (
     StepResult,
     ExecutionStatus,
     VerificationStatus,
+    FileChange,
 )
 
 from src.agent.planner import Planner
@@ -110,13 +111,35 @@ class Orchestrator:
                     step=step,
                 )
 
+                #Collect file changes made during execution_attempt
+                file_changes: list[FileChange] = []
+
+                #Assume tracking is complete unless event collection fails
+                file_change_tracking_complete = True 
+
+                def collect_file_change(change: FileChange) -> None:
+                    nonlocal file_change_tracking_complete
+
+                    try:
+                        if not isinstance(change, FileChange):
+                            raise TypeError(
+                                "change must be a FileChange instance. "
+                            )
+                        
+                        file_changes.append(change)
+
+                    except Exception:
+                        file_change_tracking_complete = False 
+                        raise
+
                 agent_calls += 1
 
                 try:
                     agent_response = self.agent.run(
                         step_prompt,
                         telemetry=telemetry,
-                        step_id=context.current_step_id
+                        step_id=context.current_step_id,
+                        on_file_change=collect_file_change,
                     )
 
                 except Exception as exc:
@@ -133,6 +156,8 @@ class Orchestrator:
                         verification_status=VerificationStatus.NOT_VERIFIED,
                         message=error_message,
                         error=error_message,
+                        file_changes=file_changes,
+                        file_change_tracking_complete=file_change_tracking_complete,
                     )
 
                     context.record_step_result(result)
@@ -158,6 +183,8 @@ class Orchestrator:
                         verification_status=VerificationStatus.NOT_VERIFIED,
                         message=error_message,
                         error=error_message,
+                        file_changes=file_changes,
+                        file_change_tracking_complete=file_change_tracking_complete,
                     )
 
                     context.record_step_result(result)
@@ -176,6 +203,8 @@ class Orchestrator:
                     verification_status=VerificationStatus.NOT_VERIFIED,
                     agent_response=agent_response,
                     message="Agent returned a non-empty response.",
+                    file_changes=file_changes,
+                    file_change_tracking_complete=file_change_tracking_complete,
                 )
 
                 context.record_step_result(result)

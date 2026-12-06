@@ -89,6 +89,7 @@ class StepResult:
     error: str | None = None 
     evidence: list[EvidenceRecord] = field(default_factory=list)
     file_changes: list[FileChange] = field(default_factory=list)
+    file_change_tracking_complete: bool = True 
 
     def __post_init__(self):
         if not isinstance(self.step_id, int) or isinstance(self.step_id, bool):
@@ -157,6 +158,11 @@ class StepResult:
         if not all(isinstance(change, FileChange) for change in self.file_changes):
             raise TypeError(
                 "All file_changes must be FileChange instances. "
+            )
+
+        if not isinstance(self.file_change_tracking_complete, bool):
+            raise TypeError(
+                "file_change_tracking_complete must be a boolean. "
             )
 
         # if self.execution_status == ExecutionStatus.NOT_ATTEMPTED:

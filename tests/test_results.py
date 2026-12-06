@@ -327,3 +327,36 @@ class TestStepResultInvariants:
         assert first_attempt.attempt_number != second_attempt.attempt_number
         assert first_attempt.verified is False
         assert second_attempt.verified is True
+
+def test_step_result_file_change_tracking_complete_defaults_to_true():
+    result = StepResult(
+        step_id=1,
+        attempt_number=1,
+    )
+
+    assert result.file_change_tracking_complete is True 
+
+@pytest.mark.parametrize("value", [True, False])
+def test_step_result_accepts_boolean_file_change_tracking_status(value):
+    result = StepResult(
+        step_id=1,
+        attempt_number=1,
+        file_change_tracking_complete=value,
+    )
+
+    assert result.file_change_tracking_complete is value
+
+
+@pytest.mark.parametrize(
+    "invalid_value",
+    [None, 0, 1, "true", "false", []],
+)
+def test_step_result_rejects_non_boolean_file_change_tracking_status(
+    invalid_value,
+):
+    with pytest.raises(TypeError):
+        StepResult(
+            step_id=1,
+            attempt_number=1,
+            file_change_tracking_complete=invalid_value,
+        )

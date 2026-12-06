@@ -12,6 +12,8 @@ from src.agent.results import (
     ExecutionStatus,
     VerificationStatus,
     StepResult,
+    FileChange,
+    FileChangeType
 )
 
 from src.agent.orchestrator import Orchestrator
@@ -33,12 +35,15 @@ class FakeAgent:
     def __init__(self, responses):
         self.responses = list(responses)
         self.calls = []
+        self.callback_errors = []
 
-    def run(self, user_input, telemetry=None, step_id=None):
+    def run(self, user_input, telemetry=None, step_id=None, 
+            on_file_change=None):
         self.calls.append({
             "user_input": user_input,
             "telemetry": telemetry,
             "step_id": step_id,
+            "on_file_change": on_file_change
         })
 
         if not self.responses:
@@ -48,6 +53,20 @@ class FakeAgent:
 
         if isinstance(response, Exception):
             raise response
+
+        #Allow the tests to simulate file changes during Agent execution
+        if isinstance(response, dict) and "file_changes" in response:
+            for file_change in response["file_changes"]:
+                if on_file_change is not None:
+                    try:
+                        on_file_change(file_change)
+                    except Exception as e:
+                        self.callback_errors.append(e)
+
+            if isinstance(response.get("exception"), Exception):
+                raise response["exception"]
+
+            return response.get("agent_response")
 
         return response
 
@@ -264,7 +283,8 @@ def test_multiple_agent_calls_share_telemetry():
             self.telemetry_objects = []
             self.step_ids = []
 
-        def run(self, prompt, telemetry=None, step_id=None):
+        def run(self, prompt, telemetry=None, step_id=None,
+                on_file_change=None):
             self.telemetry_objects.append(telemetry)
             self.step_ids.append(step_id)
 
@@ -330,7 +350,141 @@ def test_orchestrator_records_successful_step_results():
         assert step_result.verification_status == VerificationStatus.NOT_VERIFIED
         assert step_result.attempt_number == 1
         assert step_result.agent_response is not None
+        assert step_result.file_changes == []
 
+def test_orchestrator_records_created_file_changes():
+    planner = FakePlanner(create_plan())
+
+    agent = FakeAgent([
+        {
+            "file_changes": [
+                FileChange(
+                    relative_path="src/main.py",
+                    change_type=FileChangeType.CREATED
+                )
+            ],
+            "agent_response": "Created main.py. ",
+        },
+        "Tests inspected. ",
+        "Dependencies inspected. ",
+    ])   
+
+    orchestrator = Orchestrator(planner, agent)
+
+    result = orchestrator.run("Create a Python file.")
+
+    first_step_result = result.step_results[0]
+
+    assert first_step_result.execution_status == ExecutionStatus.SUCCEEDED
+
+    assert first_step_result.file_changes == [
+        FileChange(
+            relative_path="src/main.py",
+            change_type=FileChangeType.CREATED,
+        )
+    ]
+
+#Test for multiple file changes
+def test_orchestrator_records_multiple_file_changes():
+
+    planner = FakePlanner(create_plan())
+
+    changes = [
+        FileChange(
+            relative_path="src/main.py",
+            change_type=FileChangeType.CREATED,
+        ),
+        FileChange(
+            relative_path="tests/test_main.py",
+            change_type=FileChangeType.CREATED,
+        ),
+        FileChange(
+            relative_path="README.md",
+            change_type=FileChangeType.MODIFIED,
+        ),
+    ]
+
+    agent = FakeAgent([
+        {
+            "file_changes": changes,
+            "agent_response": "Created source and test files.",
+        },
+        "Tests inspected.",
+        "Dependencies inspected.",
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+
+    result = orchestrator.run("Create source and test files.")
+
+    assert result.step_results[0].file_changes == changes
+
+def test_orchestrator_preserves_file_changes_when_agent_fails():
+    planner = FakePlanner(create_plan())
+
+    file_change = FileChange(
+        relative_path="src/main.py",
+        change_type=FileChangeType.CREATED,
+    )
+
+    agent = FakeAgent([
+        {
+            "file_changes": [file_change],
+            "exception": RuntimeError(
+                "Agent failed after modifying this file. "
+            )
+        },
+        "Second step completed. ",
+        "Third step completed. "
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+
+    result = orchestrator.run("Create a Python file. ")
+
+    first_step_result = result.step_results[0]
+
+    assert first_step_result.execution_status == ExecutionStatus.FAILED
+    assert first_step_result.file_changes == [file_change]
+    assert first_step_result.error is not None
+
+def test_orchestrator_keeps_file_changes_isolated_between_steps():
+
+    planner = FakePlanner(create_plan())
+
+    first_change = FileChange(
+        relative_path="src/main.py",
+        change_type=FileChangeType.CREATED,
+    )
+
+    second_change = FileChange(
+        relative_path="tests/test_main.py",
+        change_type=FileChangeType.CREATED,
+    )
+
+    agent = FakeAgent([
+        {
+            "file_changes": [first_change],
+            "agent_response": "Created main.py.",
+        },
+        {
+            "file_changes": [second_change],
+            "agent_response": "Created test_main.py.",
+        },
+        "Dependencies inspected.",
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+
+    result = orchestrator.run("Create source and test files.")
+
+    assert len(result.step_results) == 3
+
+    assert result.step_results[0].file_changes == [first_change]
+
+    assert result.step_results[1].file_changes == [second_change]
+
+    assert result.step_results[2].file_changes == []
 
 def test_orchestrator_records_agent_exception():
     planner = FakePlanner(create_plan())
@@ -597,6 +751,91 @@ def test_step_prompt_distinguishes_completeness_from_verification():
 
     assert "independent verification" in prompt
     assert "does not automatically establish" in prompt
+
+def test_orchestrator_marks_file_change_tracking_complete():
+    planner = FakePlanner(create_plan())
+
+    file_change = FileChange(
+        "src/main.py",
+        FileChangeType.CREATED,
+    )
+
+    agent = FakeAgent([
+        {
+            "file_changes": [file_change],
+            "agent_response": "Created main.py.",
+        },
+        "Dependencies inspected.",
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+    result = orchestrator.run("Create a Python source file.")
+
+    assert result.step_results[0].file_changes == [file_change]
+    assert result.step_results[0].file_change_tracking_complete is True
+
+def test_orchestrator_marks_tracking_complete_when_no_file_changes():
+    planner = FakePlanner(create_plan())
+
+    agent = FakeAgent([
+        "Inspected the repository.",
+        "Dependencies inspected.",
+        "Task completed.",
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+    result = orchestrator.run("Inspect the repository.")
+
+    assert all(
+        step_result.file_changes == []
+        for step_result in result.step_results
+    )
+
+    assert all(
+        step_result.file_change_tracking_complete is True
+        for step_result in result.step_results
+    )
+
+def test_orchestrator_marks_tracking_incomplete_after_callback_failure():
+    planner = FakePlanner(create_plan())
+
+    first_change = FileChange(
+        "src/main.py",
+        FileChangeType.CREATED,
+    )
+
+    second_change = FileChange(
+        "src/utils.py",
+        FileChangeType.MODIFIED,
+    )
+
+    agent = FakeAgent([
+        {
+            "file_changes": [
+                first_change,
+                "invalid file-change event",
+                second_change,
+            ],
+            "agent_response": "Created and modified source files.",
+        },
+        "Dependencies inspected.",
+        "Task completed.",
+    ])
+
+    orchestrator = Orchestrator(planner, agent)
+    result = orchestrator.run("Create and modify source files.")
+
+    first_step = result.step_results[0]
+
+    assert first_step.file_changes == [
+        first_change,
+        second_change,
+    ]
+
+    assert first_step.file_change_tracking_complete is False
+
+    assert len(agent.callback_errors) == 1
+    assert isinstance(agent.callback_errors[0], TypeError)
 
 
 # ---------------------------------------------------------
