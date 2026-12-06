@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from enum import Enum 
 
 class ExecutionStatus(str, Enum):
@@ -13,6 +14,40 @@ class VerificationStatus(str, Enum):
     VERIFIED = "verified"
     FAILED = "failed"
     INCONCLUSIVE = "inconclusive"
+
+class FileChangeType(str, Enum):
+    CREATED = "created"
+    MODIFIED = "modified"
+
+@dataclass(frozen=True)
+class FileChange:
+    relative_path: str 
+    change_type: FileChangeType 
+
+    def __post_init__(self):
+        if (not isinstance(self.relative_path, str) or 
+            not self.relative_path.strip()):
+            raise ValueError(
+                "relative_path must be a non-empty string. "
+            )
+
+        if "\\" in self.relative_path:
+            raise ValueError(
+                "relative_path must use forward slashes. "
+            )
+
+        path = PurePosixPath(self.relative_path)
+
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError(
+                "relative_path must be a safe relative path. "
+            )
+
+        if not isinstance(self.change_type, FileChangeType):
+            raise TypeError(
+                "change_type must be a FileChangeType. "
+            )
+
 
 @dataclass(frozen=True)
 class EvidenceRecord:
@@ -53,6 +88,7 @@ class StepResult:
     message: str = ""
     error: str | None = None 
     evidence: list[EvidenceRecord] = field(default_factory=list)
+    file_changes: list[FileChange] = field(default_factory=list)
 
     def __post_init__(self):
         if not isinstance(self.step_id, int) or isinstance(self.step_id, bool):
@@ -111,6 +147,16 @@ class StepResult:
                     for record in self.evidence):
             raise TypeError(
                 "Every evidence item must be an EvidenceRecord. "
+            )
+
+        if not isinstance(self.file_changes, list):
+            raise TypeError(
+                "file_changes must be a list. "
+            )
+
+        if not all(isinstance(change, FileChange) for change in self.file_changes):
+            raise TypeError(
+                "All file_changes must be FileChange instances. "
             )
 
         # if self.execution_status == ExecutionStatus.NOT_ATTEMPTED:

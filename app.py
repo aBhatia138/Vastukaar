@@ -9,6 +9,8 @@ from src.agent.agent import Agent
 from src.agent.planner import Planner
 from src.agent.orchestrator import Orchestrator
 
+#Because this file is creating the orchestrator, it is said to contain 
+#the composition root 
 def create_orchestrator(workspace_root: Path) -> Orchestrator:
 
     #1. Load application configuration
