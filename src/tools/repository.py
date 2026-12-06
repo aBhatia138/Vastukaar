@@ -326,15 +326,14 @@ class RepositoryTools:
         return target_path
 
     def write_file(self, relative_path: str, content: str) -> dict:
-        """Create or atomically replace a UTF-8 text file."""
+        #Create or atomically replace a UTF-8 text file
 
         if not isinstance(content, str):
             raise TypeError(
-                "content must be a string."
+                "content must be a string. "
             )
 
         file_path = self._resolve_write_path(relative_path)
-
         parent_directory = file_path.parent
 
         if not parent_directory.is_dir():
@@ -342,36 +341,60 @@ class RepositoryTools:
                 f"Parent directory does not exist: {relative_path}"
             )
 
-        temporary_path = None
+        content_bytes = content.encode("utf-8")
+
+        #Determine whether this operation creates, modifies, 
+        #or leaves the destination unchanged
+
+        if file_path.exists():
+            existing_bytes = file_path.read_bytes()
+
+            if existing_bytes == content_bytes:
+                return {
+                    "path": file_path.relative_to(
+                        self.workspace_root
+                    ).as_posix(),
+                    "bytes_written": 0,
+                    "change_type": "unchanged",
+                    "content_changed": False,
+                    "success": True 
+                }
+
+            change_type = "modified" 
+
+        else:
+            change_type = "created"
+
+        temporary_path = None 
 
         try:
-            # Create a unique temporary file in the same directory.
             file_descriptor, temporary_name = tempfile.mkstemp(
                 prefix=f".{file_path.name}.",
                 suffix=".tmp",
-                dir=parent_directory
+                dir=parent_directory,
             )
 
             temporary_path = Path(temporary_name)
 
-            # Write and flush the complete contents.
-            with os.fdopen(file_descriptor, "w", encoding="utf-8") as temporary_file:
-                temporary_file.write(content)
+            with os.fdopen(file_descriptor, "wb") as temporary_file:
+                temporary_file.write(content_bytes)
                 temporary_file.flush()
                 os.fsync(temporary_file.fileno())
 
-            # Replace the destination only after writing succeeds.
             os.replace(temporary_path, file_path)
 
         finally:
-            # Remove the temporary file if replacement did not happen.
             if temporary_path is not None and temporary_path.exists():
                 temporary_path.unlink()
 
         return {
-            "path": file_path.relative_to(self.workspace_root).as_posix(),
-            "bytes_written": len(content.encode("utf-8")),
-            "success": True,
+            "path": file_path.relative_to(
+                self.workspace_root
+            ).as_posix(),
+            "bytes_written": len(content_bytes),
+            "change_type": change_type,
+            "content_changed": True,
+            "success": True 
         }
 
     
