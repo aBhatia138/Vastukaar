@@ -2,6 +2,8 @@ import copy
 import json 
 import pytest 
 
+from src.agent.results import FileChangeType, FileChange
+
 from src.tools.registry import ToolRegistry
 from src.tools.repository import RepositoryTools
 
@@ -488,3 +490,246 @@ def test_agent_system_prompt_enforces_scope_fidelity():
     assert "excluded from" in system_prompt
     assert "total_entries" in system_prompt
 
+@pytest.mark.parametrize(
+    ("change_type", "expected_type"),
+    [
+        ("created", FileChangeType.CREATED),
+        ("modified", FileChangeType.MODIFIED)
+    ],
+)
+
+#Testing successsfult file creation and modification
+def test_agent_propagates_successfule_file_changes(
+    change_type,
+    expected_type
+):
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_001",
+                    name="write_file",
+                    arguments={
+                        "relative_path": "src/main.py",
+                        "content": "print('hello')",
+                    },
+                )
+            ], 
+        ),
+        LLMResponse(
+            content="File updated successfully. ",
+            tool_calls=[],
+        ), 
+    ])
+
+    registry=FakeToolRegistry(
+        results={
+            "write_file": {
+                "path": "src/main.py",
+                "bytes_written": 14,
+                "change_type": change_type,
+                "content_changed": True,
+                "success": True,
+            }
+        }
+    )
+
+    agent = Agent(provider, registry)
+
+    file_changes = []
+
+    result = agent.run(
+        "create or update src/main.py.",
+        on_file_change=file_changes.append,
+    )
+
+    assert result == "File updated successfully. "
+    assert len(file_changes) == 1
+    assert file_changes[0] == FileChange(
+        relative_path="src/main.py",
+        change_type=expected_type
+    )
+
+#Testing that unchanged files do not trigger callback 
+def test_agent_does_not_propagate_unchanged_file_writes():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_001",
+                    name="write_file",
+                    arguments={
+                        "relative_path": "README.md",
+                        "content": "# Vastukaar",
+                    },
+                )
+            ],
+        ),
+        LLMResponse(
+            content="No changes were necessary. ",
+            tool_calls=[],
+        )
+    ])
+
+    registry = FakeToolRegistry(
+        results={
+            "write_file": {
+                "path": "README.md",
+                "bytes_written": 0,
+                "change_type": "unchanged",
+                "content_changed": False,
+                "success": True,
+            }
+        }
+    )
+
+    agent = Agent(provider, registry)
+
+    file_changes = []
+
+    result = agent.run(
+        "Update README.md",
+        on_file_change=file_changes.append,
+    )
+
+    assert result == "No changes were necessary. "
+    assert file_changes == []
+
+#Testing that failed writes trigger callbacks
+def test_agent_does_not_propagate_failed_file_writes():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_001",
+                    name="write_file",
+                    arguments={
+                        "relative_path": "src/main.py",
+                        "content": "print('hello')",
+                    },
+                )
+            ],
+        ),
+        LLMResponse(
+            content="The file could not be written.",
+            tool_calls=[],
+        ),
+    ])
+
+    registry = FakeToolRegistry(
+        errors={
+            "write_file": PermissionError("Write permission denied.")
+        }
+    )
+
+    agent = Agent(provider, registry)
+
+    file_changes = []
+
+    result = agent.run(
+        "Update src/main.py.",
+        on_file_change=file_changes.append,
+    )
+
+    assert result == "The file could not be written."
+    assert file_changes == []
+
+#Testing that other tools do not trigger file-change callbacks
+def test_agent_does_not_propagate_non_write_tool_calls():
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_001",
+                    name="read_file",
+                    arguments={"relative_path": "main.py"},
+                )
+            ],
+        ),
+        LLMResponse(
+            content="File inspected.",
+            tool_calls=[],
+        ),
+    ])
+
+    registry = FakeToolRegistry(
+        results={
+            "read_file": "print('hello')"
+        }
+    )
+
+    agent = Agent(provider, registry)
+
+    file_changes = []
+
+    result = agent.run(
+        "Read main.py.",
+        on_file_change=file_changes.append,
+    )
+
+    assert result == "File inspected."
+    assert file_changes == []
+
+#Testing that callback exceptions do not break tool execution
+def test_agent_handles_file_change_callback_failure(caplog):
+
+    provider = FakeLLMProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="call_001",
+                    name="write_file",
+                    arguments={
+                        "relative_path": "src/main.py",
+                        "content": "print('hello')",
+                    },
+                )
+            ],
+        ),
+        LLMResponse(
+            content="File updated successfully.",
+            tool_calls=[],
+        ),
+    ])
+
+    registry = FakeToolRegistry(
+        results={
+            "write_file": {
+                "path": "src/main.py",
+                "bytes_written": 14,
+                "change_type": "created",
+                "content_changed": True,
+                "success": True,
+            }
+        }
+    )
+
+    agent = Agent(provider, registry)
+
+    def failing_callback(change):
+        raise RuntimeError("Callback failed.")
+
+    result = agent.run(
+        "Create src/main.py.",
+        on_file_change=failing_callback,
+    )
+
+    assert result == "File updated successfully."
+
+    assert len(registry.executed_calls) == 1
+
+    assert "Failed to propagate file-change event" in caplog.text
+
+    # The original tool result must still reach the LLM.
+    tool_message = provider.calls[1]["messages"][-1]
+
+    assert tool_message["role"] == "tool"
+    assert tool_message["tool_call_id"] == "call_001"

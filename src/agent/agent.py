@@ -2,7 +2,9 @@
 import json
 import logging
 from time import perf_counter
+from typing import Callable
 
+from src.agent.results import FileChange, FileChangeType
 from src.llm.base import LLMProvider
 from src.tools.definitions import TOOLS
 from src.tools.registry import ToolRegistry
@@ -162,7 +164,8 @@ class Agent:
 
     def run(self, user_input: str, 
             telemetry: ExecutionTelemetry | None = None,
-            step_id: int | None = None) -> str | None:
+            step_id: int | None = None, 
+            on_file_change: Callable[[FileChange], None] | None = None) -> str | None:
 
         if not isinstance(user_input, str) or not user_input.strip():
             raise ValueError("User input must be a non-empty string.")
@@ -182,6 +185,11 @@ class Agent:
                 raise ValueError(
                     "step_id must be positive."
                 )
+
+        if on_file_change is not None and not callable(on_file_change):
+            raise TypeError(
+                "on_file_change must be a callable or None. "
+            )
 
         # Step 1: Initialise conversation history.
         messages = [
@@ -329,6 +337,36 @@ class Agent:
                         except Exception:
                             logger.exception(
                                 "Failed to record tool call telemetry. "
+                            )
+
+                #Propagate successful repository file changes to the Orchestrator
+
+                if(
+                    succeeded
+                    and tool_call.name == "write_file"
+                    and on_file_change is not None
+                    and isinstance(result, dict)
+                    and result.get("content_changed") is True
+                ):
+                    change_types = {
+                        "created": FileChangeType.CREATED,
+                        "modified": FileChangeType.MODIFIED,
+                    }
+
+                    change_type = change_types.get(result.get("change_type"))
+
+                    if change_type is not None:
+                        file_change = FileChange(
+                            relative_path=result["path"],
+                            change_type=change_type
+                        )
+
+                        try:
+                            on_file_change(file_change)
+
+                        except Exception:
+                            logger.exception(
+                                "Failed to propagate file-change event to Orchestrator. "
                             )
 
                 # Step 6: Return the result against its original tool-call ID.
