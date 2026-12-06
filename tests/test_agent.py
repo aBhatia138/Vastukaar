@@ -714,7 +714,10 @@ def test_agent_handles_file_change_callback_failure(caplog):
 
     agent = Agent(provider, registry)
 
+    received_changes = []
+
     def failing_callback(change):
+        received_changes.append(change)
         raise RuntimeError("Callback failed.")
 
     result = agent.run(
@@ -723,6 +726,13 @@ def test_agent_handles_file_change_callback_failure(caplog):
     )
 
     assert result == "File updated successfully."
+
+    assert received_changes == [
+        FileChange(
+            relative_path="src/main.py",
+            change_type=FileChangeType.CREATED,
+        )
+    ]
 
     assert len(registry.executed_calls) == 1
 
