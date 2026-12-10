@@ -137,7 +137,7 @@ class WorkspaceSnapshotter:
                         )
                         continue 
 
-                    fingerprint = self._hash_regular_file(
+                    fingerprint = self._hash_regular_file_with_retries(
                         file_path,
                     )
 
