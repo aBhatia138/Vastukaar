@@ -1,10 +1,13 @@
 
 import hashlib
-
+from pathlib import Path 
 import pytest
 
+
 from src.verification.models import FileEntryType, FingerprintType
+import src.verification.snapshotter as snapshotter
 from src.verification.snapshotter import WorkspaceSnapshotter
+
 
 
 def make_snapshotter(tmp_path):
@@ -128,6 +131,9 @@ def test_snapshot_does_not_follow_directory_symlink(tmp_path):
     [
         ".env",
         ".env.production",
+        ".envrc",
+        ".env.local",
+        ".env.production",
         "id_rsa",
         "credentials",
         ".netrc",
@@ -169,3 +175,88 @@ def test_rejects_file_as_workspace_root(tmp_path):
 
     with pytest.raises(NotADirectoryError):
         WorkspaceSnapshotter(file_path)
+
+def test_snapshot_is_incomplete_when_directory_scan_fails(
+        tmp_path,
+        monkeypatch,
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    restricted_dir = workspace / "restricted"
+    restricted_dir.mkdir()
+
+    main_file = workspace / "main.py"
+    main_file.write_text("print('hello')")
+
+    original_walk = snapshotter.os.walk 
+
+    def walk_with_error(top, *args, **kwargs):
+        onerror = kwargs["onerror"]
+
+        simulated_error = PermissionError(
+            13,
+            "Permission denied",
+            str(restricted_dir),
+        )
+        onerror(simulated_error)
+
+        yield from original_walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(
+        snapshotter.os,
+        "walk",
+        walk_with_error,
+    )
+
+    result = snapshotter.WorkspaceSnapshotter(
+        workspace
+    ).create_snapshot()
+
+    assert result.complete is False 
+
+    assert any(
+        "restricted" in error and "PermissionError" in error
+        for error in result.errors
+    )
+
+    assert "main.py" in result.entries 
+
+def test_snapshot_is_incomplete_when_file_inspection_fails(
+    tmp_path,
+    monkeypatch,
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    problematic_file = workspace / "problematic.py"
+    problematic_file.write_text("print('problematic')")
+
+    healthy_file = workspace / "healthy.py"
+    healthy_file.write_text("print('healthy')")
+
+    original_lstat = Path.lstat
+
+    def failing_lstat(path):
+        if path == problematic_file:
+            raise PermissionError(
+                13,
+                "Permission denied",
+                str(path),
+            )
+
+        return original_lstat(path)
+
+    monkeypatch.setattr(Path, "lstat", failing_lstat)
+
+    result = WorkspaceSnapshotter(workspace).create_snapshot()
+
+    assert result.complete is False
+
+    assert "problematic.py" not in result.entries
+    assert "healthy.py" in result.entries
+
+    assert any(
+        "problematic.py" in error and "PermissionError" in error
+        for error in result.errors
+    )

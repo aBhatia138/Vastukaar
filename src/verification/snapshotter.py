@@ -159,13 +159,17 @@ class WorkspaceSnapshotter:
 
     @staticmethod
     def _is_sensitive_file(path: Path) -> bool:
-        name = path.name.lower()
+        name = path.name.casefold()
 
         if name == ".env.example":
-            return False 
+            return False
 
-        if name == ".env" or name.startswith(".env"):
-            return True 
+        if (
+            name == ".env"
+            or name.startswith(".env.")
+            or name == ".envrc"
+        ):
+            return True
 
         sensitive_names = {
             "id_rsa",
@@ -176,24 +180,11 @@ class WorkspaceSnapshotter:
             ".netrc",
         }
 
-        sensitive_suffixes = {
-            ".key",
-            ".p12",
-            ".pfx",
-        }
+        sensitive_suffixes = {".key", ".p12", ".pfx"}
 
         return (
             name in sensitive_names
-            or path.suffix.lower() in sensitive_suffixes
-        )
-
-    @staticmethod
-    def _metadata_signature(file_stat: os.stat_result) -> tuple:
-        return (
-            file_stat.st_dev,
-            file_stat.st_ino,
-            file_stat.st_size,
-            file_stat.st_mtime_ns,
+            or path.suffix.casefold() in sensitive_suffixes
         )
 
     @classmethod
@@ -243,6 +234,15 @@ class WorkspaceSnapshotter:
             raise
 
         return digest.hexdigest()
+
+    @staticmethod
+    def _metadata_signature(file_stat: os.stat_result) -> tuple:
+        return (
+            file_stat.st_dev,
+            file_stat.st_ino,
+            file_stat.st_size,
+            file_stat.st_mtime_ns,
+        )
 
     @classmethod 
     def _hash_regular_file_with_retries(
