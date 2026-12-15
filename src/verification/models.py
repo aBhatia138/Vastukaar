@@ -215,7 +215,7 @@ class VerificationResult:
     errors: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if not isinstance(self.status, VerificationResult):
+        if not isinstance(self.status, VerificationStatus):
             raise TypeError(
                 "status must be of type VerificationStatus. "
             )

@@ -8,7 +8,6 @@ from src.agent.models import (
 from src.agent.results import (
     StepResult,
     ExecutionStatus,
-    VerificationStatus,
     FileChange,
 )
 
@@ -17,6 +16,13 @@ from src.agent.agent import Agent
 from src.agent.execution_context import ExecutionContext
 from src.agent.execution_manager import ExecutionManager
 from src.agent.telemetry import ExecutionTelemetry
+
+from src.verification.comparator import (
+    compare_snapshots,
+    IncompleteSnapshotError
+)
+
+from src.verification.models import VerificationResult, VerificationStatus
 from src.verification.snapshotter import WorkspaceSnapshotter
 
 
@@ -220,6 +226,67 @@ class Orchestrator:
 
                 context.current_step_id = None
 
+            try:
+                final_snapshot = self.snapshotter.create_snapshot()
+
+                diff = compare_snapshots(
+                    baseline=baseline_snapshot,
+                    final=final_snapshot,
+                )
+
+                verification_required = self._requires_verification(diff)
+
+                if verification_required:
+                    verification_result = VerificationResult(
+                        status=VerificationStatus.NOT_VERIFIED,
+                        required=True,
+                        reason="python_source_changed",
+                        diff=diff,
+                        message=(
+                            "Python source file changed. "
+                            "Independent verification is required. "
+                        ),
+                    )
+
+                else:
+                    verification_result = VerificationResult(
+                        status=VerificationStatus.NOT_VERIFIED,
+                        required=False,
+                        reason="no_python_source_changes",
+                        diff=diff,
+                        message=(
+                            "No python source files changed. "
+                            "Independent verification is not required "
+                            "under the current default policy. "
+                        ),
+                    )
+
+            except IncompleteSnapshotError as e:
+                verification_result = VerificationResult(
+                    status=VerificationStatus.INCONCLUSIVE,
+                    required=True,
+                    reason="incomplete_workspace_snapshot",
+                    message=(
+                        "Workspace comparison could not be completed. "
+                        "Verification cannot safely be skipped. "
+                    ),
+                    errors=(str(e),),
+                )
+
+            except Exception as e:
+                verification_result = VerificationResult(
+                    status=VerificationStatus.INCONCLUSIVE,
+                    required=True,
+                    reason="workspace_comparison_failed",
+                    message=(
+                        "An unexpected error occurred while capturing "
+                        "or comparing the final workspace state. "
+                    ),
+                    errors=(
+                        f"{type(e).__name__}: {e}"
+                    ),
+                )
+
         finally:
             telemetry.finish()
 
@@ -230,6 +297,7 @@ class Orchestrator:
             step_results=list(context.step_results),
             message=message,
             telemetry_summary=telemetry.summary(),
+            verification_result=verification_result
         )
 
     @staticmethod
