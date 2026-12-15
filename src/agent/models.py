@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from enum import Enum
 from src.agent.results import StepResult
+from src.verification.models import VerificationResult 
 
 class OrchestrationStatus(str, Enum):
     COMPLETED = "completed"
@@ -158,6 +159,7 @@ class OrchestrationResult:
     step_results: list[StepResult] = field(default_factory=list)
     message: str = ""
     telemetry_summary: dict = field(default_factory=dict)
+    verification_result: VerificationResult | None = None 
 
     def __post_init__(self):
         if not isinstance(self.goal, str) or not self.goal.strip():

@@ -8,6 +8,7 @@ from src.tools.registry import ToolRegistry
 from src.agent.agent import Agent
 from src.agent.planner import Planner
 from src.agent.orchestrator import Orchestrator
+from src.verification.snapshotter import WorkspaceSnapshotter
 
 #Because this file is creating the orchestrator, it is said to contain 
 #the composition root 
@@ -25,21 +26,25 @@ def create_orchestrator(workspace_root: Path) -> Orchestrator:
     #4. Register the available tools
     tool_registry = ToolRegistry(repository_tools)
 
-    #5. Construct the agent
+    #5. Initialize the workspace snapshotter 
+    snapshotter = WorkspaceSnapshotter(workspace_root)
+
+    #6. Construct the agent
     agent = Agent(
         llm_provider=provider,
         tool_registry=tool_registry
     )
 
-    #6. Construct the Planner
+    #7. Construct the Planner
     planner = Planner(
         llm_provider=provider
     )
 
-    #7. Construct the orchestrator
+    #8. Construct the orchestrator
     orchestrator = Orchestrator(
         planner=planner,
         agent=agent,
+        snapshotter=snapshotter,
         max_agent_calls=20
     )
 

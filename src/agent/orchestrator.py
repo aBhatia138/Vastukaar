@@ -17,6 +17,7 @@ from src.agent.agent import Agent
 from src.agent.execution_context import ExecutionContext
 from src.agent.execution_manager import ExecutionManager
 from src.agent.telemetry import ExecutionTelemetry
+from src.verification.snapshotter import WorkspaceSnapshotter
 
 
 class Orchestrator:
@@ -24,6 +25,7 @@ class Orchestrator:
         self,
         planner: Planner,
         agent: Agent,
+        snapshotter: WorkspaceSnapshotter,
         max_agent_calls: int = 20,
     ):
         if not isinstance(max_agent_calls, int) or isinstance(max_agent_calls, bool):
@@ -38,6 +40,7 @@ class Orchestrator:
 
         self.planner = planner
         self.agent = agent
+        self.snapshotter = snapshotter 
         self.max_agent_calls = max_agent_calls
 
     def run(self, user_request: str) -> OrchestrationResult:
@@ -49,6 +52,9 @@ class Orchestrator:
         telemetry = ExecutionTelemetry()
 
         try:
+
+            # Capture the initial workspace state before p0alnning or execution
+            baseline_snapshot = self.snapshotter.create_snapshot()
 
             # 1. Generate a structured task plan.
             plan = self.planner.create_plan(user_request, telemetry=telemetry)

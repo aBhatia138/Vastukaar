@@ -13,6 +13,12 @@ class FingerprintType(str, Enum):
     SHA256 = "sha256"
     HMAC_SHA256 = "hmac_sha256"
 
+class VerificationStatus(str, Enum):
+    NOT_VERIFIED = "not_verified"
+    VERIFIED = "verified"
+    FAILED = "failed"
+    INCONCLUSIVE = "inconclusive"
+
 def _validate_relative_path(path: str) -> None:
     #Validate a canonical, workspace-relative posix path 
     if not isinstance(path, str) or not path:
@@ -29,7 +35,8 @@ def _validate_relative_path(path: str) -> None:
 
     if (
         parsed.is_absolute() or ".." in parsed.parts 
-        or parsed.as_posix() != path or parsed.parts[0].endswith(":")
+        or parsed.as_posix() != path or not parsed.parts or 
+        re.match(r"^[a-zA-Z]:", path)
     ):
         raise ValueError(
             "relative_path must be a safe canonical relative path. "
@@ -133,10 +140,21 @@ class WorkspaceSnapshot:
                 "A complete snapshot cannot contain inspection errors. "
             )
 
+        if not self.complete and not copied_errors:
+            raise ValueError(
+                "An incomplete snapshot must contain atleast one error. "
+            )
+
         object.__setattr__(
             self, 
             "entries",
             MappingProxyType(copied_entries)
+        )
+
+        object.__setattr__(
+            self,
+            "errors",
+            copied_errors
         )
 
 @dataclass(frozen=True)
@@ -185,3 +203,56 @@ class WorkspaceDiff:
 
         for name, paths in validated_groups.items():
             object.__setattr__(self, name, paths)
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    status: VerificationStatus
+    required: bool 
+    reason: str 
+    diff: WorkspaceDiff | None = None 
+    message: str = ""
+    errors: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.status, VerificationResult):
+            raise TypeError(
+                "status must be of type VerificationStatus. "
+            )
+
+        if not isinstance(self.required, bool):
+            raise TypeError(
+                "required must be of type boolean. "
+            )
+
+        if not isinstance(self.reason, str) or not self.reason.strip():
+            raise TypeError(
+                "reason must be of type string. "
+            )
+
+        if self.diff is not None and not isinstance(self.diff, WorkspaceDiff):
+            raise TypeError(
+                "diff must be of type WorkspaceDiff. "
+            )
+
+        if not isinstance(self.message, str):
+            raise TypeError(
+                "message must be of type string. "
+            )
+
+        if not isinstance(self.errors, (tuple, list)):
+            raise TypeError(
+                "errors must be a tuple or a list. "
+            )
+
+        copied_errors = tuple(self.errors)
+
+        if any(
+            not isinstance(error, str) or not error.strip()
+            for error in copied_errors
+        ):
+            raise ValueError(
+                "Every error must be a non-empty string. "
+            )
+
+        object.__setattr__(self, "errors", copied_errors)

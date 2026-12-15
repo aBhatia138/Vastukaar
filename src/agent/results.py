@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from enum import Enum 
+from src.verification.models import VerificationStatus
 
 class ExecutionStatus(str, Enum):
     # NOT_ATTEMPTED = "not_attempted"
@@ -8,12 +9,6 @@ class ExecutionStatus(str, Enum):
     PARTIAL = "partial"
     FAILED = "failed"
     UNKNOWN = "unknown"
-
-class VerificationStatus(str, Enum):
-    NOT_VERIFIED = "not_verified"
-    VERIFIED = "verified"
-    FAILED = "failed"
-    INCONCLUSIVE = "inconclusive"
 
 class FileChangeType(str, Enum):
     CREATED = "created"
