@@ -350,3 +350,18 @@ class Orchestrator:
             OrchestrationStatus.STALLED,
             "Execution stopped with unfinished plan steps. ",
         )
+
+    @staticmethod
+    def _requires_verification(diff) -> bool:
+        changed_paths = (
+            diff.created 
+            + diff.modified 
+            + diff.deleted
+        )
+
+        return any(
+            path.casefold().endswith(".py")
+            for path in changed_paths
+        )
+
+    
