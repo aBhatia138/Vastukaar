@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from enum import Enum 
 from pathlib import PurePosixPath 
+import math 
 from types import MappingProxyType 
 from typing import Mapping 
 import re 
@@ -204,6 +205,82 @@ class WorkspaceDiff:
         for name, paths in validated_groups.items():
             object.__setattr__(self, name, paths)
 
+@dataclass(frozen=True)
+class TestExecutionResult:
+    __test__ = False 
+    
+    command: tuple[str, ...]
+    exit_code: int | None
+    stdout: str 
+    stderr: str 
+    duration_seconds: float 
+    timed_out: bool = False 
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.command, (tuple, list)):
+            raise TypeError(
+                "command must be a tuple or list. "
+            )
+
+        copied_command = tuple(self.command)
+
+        if not copied_command:
+            raise ValueError(
+                "command cannot be empty. "
+            )
+
+        if any(
+            not isinstance(argument, str) or not argument
+            for argument in copied_command
+        ):
+            raise ValueError(
+                "Every command must be a non-empty string. "
+            )
+
+        object.__setattr__(self, "command", copied_command)
+
+        if (
+            self.exit_code is not None 
+            and (
+                isinstance(self.exit_code, bool)
+                or not isinstance(self.exit_code, int)
+            )
+        ):
+            raise TypeError(
+                "exit_code must be an integer or None. "
+            )
+
+        if not isinstance(self.stdout, str):
+            raise TypeError(
+                "stdout must be a string. "
+            )
+
+        if not isinstance(self.stderr, str):
+            raise TypeError(
+                "stderr must be a string. "
+            )
+
+        if (
+            isinstance(self.duration_seconds, bool)
+            or not isinstance(self.duration_seconds, (int, float))
+        ):
+            raise TypeError(
+                "duration_seconds must be a number. "
+            )
+
+        if (
+            not math.isfinite(self.duration_seconds) 
+            or self.duration_seconds < 0
+        ):
+            raise ValueError(
+                "duration_seconds must be finite and non-negative. "
+            )
+
+        if not isinstance(self.timed_out, bool):
+            raise TypeError(
+                "timed_out must be a boolean. "
+            )
+
 
 @dataclass(frozen=True)
 class VerificationResult:
@@ -213,6 +290,7 @@ class VerificationResult:
     diff: WorkspaceDiff | None = None 
     message: str = ""
     errors: tuple[str, ...] = ()
+    execution: TestExecutionResult | None = None 
 
     def __post_init__(self) -> None:
         if not isinstance(self.status, VerificationStatus):
@@ -239,6 +317,14 @@ class VerificationResult:
             raise TypeError(
                 "message must be of type string. "
             )
+
+        if (
+            self.execution is not None 
+            and not isinstance(self.execution, TestExecutionResult)
+        ):
+                raise TypeError(
+                    "execution must be a TestExecutionResult or None. "
+                )
 
         if not isinstance(self.errors, (tuple, list)):
             raise TypeError(

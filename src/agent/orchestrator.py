@@ -283,7 +283,7 @@ class Orchestrator:
                         "or comparing the final workspace state. "
                     ),
                     errors=(
-                        f"{type(e).__name__}: {e}"
+                        f"{type(e).__name__}: {e}",
                     ),
                 )
 
