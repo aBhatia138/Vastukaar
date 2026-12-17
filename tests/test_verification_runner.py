@@ -3,7 +3,10 @@ from pathlib import Path
 
 import pytest
 
+from src.verification.models import TestExecutionResult
 from src.verification.runner import VerificationRunner
+import subprocess 
+from unittest.mock import Mock 
 
 
 def test_default_timeout():
@@ -72,3 +75,99 @@ def test_resolve_workspace_rejects_string(tmp_path):
 
     with pytest.raises(TypeError):
         runner._resolve_workspace(str(tmp_path))
+
+def test_execute_tests_success(tmp_path, monkeypatch):
+    runner = VerificationRunner()
+
+    completed = subprocess.CompletedProcess(
+        args=["python", "-m", "pytest", "-q"],
+        returncode=0,
+        stdout="5 passed",
+        stderr="",
+    )
+
+    mock_run = Mock(return_value=completed)
+    monkeypatch.setattr(
+        "src.verification.runner.subprocess.run",
+        mock_run,
+    )
+
+    result = runner.execute_tests(tmp_path)
+
+    assert isinstance(result, TestExecutionResult)
+    assert result.exit_code == 0
+    assert result.stdout == "5 passed"
+    assert result.stderr == ""
+    assert result.duration_seconds >= 0
+    assert result.timed_out is False
+
+    mock_run.assert_called_once()
+
+    kwargs = mock_run.call_args.kwargs
+
+    assert kwargs["cwd"] == tmp_path.resolve()
+    assert kwargs["capture_output"] is True
+    assert kwargs["text"] is True
+    assert kwargs["shell"] is False
+    assert kwargs["check"] is False
+
+
+def test_execute_tests_failure(tmp_path, monkeypatch):
+    runner = VerificationRunner()
+
+    completed = subprocess.CompletedProcess(
+        args=["python", "-m", "pytest", "-q"],
+        returncode=1,
+        stdout="1 failed",
+        stderr="",
+    )
+
+    monkeypatch.setattr(
+        "src.verification.runner.subprocess.run",
+        Mock(return_value=completed),
+    )
+
+    result = runner.execute_tests(tmp_path)
+
+    assert result.exit_code == 1
+    assert result.stdout == "1 failed"
+    assert result.timed_out is False
+
+
+def test_execute_tests_timeout(tmp_path, monkeypatch):
+    runner = VerificationRunner(timeout_seconds=1)
+
+    exception = subprocess.TimeoutExpired(
+        cmd=["python", "-m", "pytest", "-q"],
+        timeout=1,
+        output=b"Running tests",
+        stderr=b"Timeout occurred",
+    )
+
+    monkeypatch.setattr(
+        "src.verification.runner.subprocess.run",
+        Mock(side_effect=exception),
+    )
+
+    result = runner.execute_tests(tmp_path)
+
+    assert result.exit_code is None
+    assert result.stdout == "Running tests"
+    assert result.stderr == "Timeout occurred"
+    assert result.timed_out is True
+
+
+def test_execute_tests_process_launch_error(tmp_path, monkeypatch):
+    runner = VerificationRunner()
+
+    monkeypatch.setattr(
+        "src.verification.runner.subprocess.run",
+        Mock(side_effect=OSError("Process could not start")),
+    )
+
+    result = runner.execute_tests(tmp_path)
+
+    assert result.exit_code is None
+    assert result.stdout == ""
+    assert "Process could not start" in result.stderr
+    assert result.timed_out is False
