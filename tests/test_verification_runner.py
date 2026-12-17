@@ -3,7 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from src.verification.models import TestExecutionResult
+from src.verification.models import (
+    TestExecutionResult,
+    VerificationStatus
+)
 from src.verification.runner import VerificationRunner
 import subprocess 
 from unittest.mock import Mock 
@@ -171,3 +174,108 @@ def test_execute_tests_process_launch_error(tmp_path, monkeypatch):
     assert result.stdout == ""
     assert "Process could not start" in result.stderr
     assert result.timed_out is False
+
+def create_execution_result(**overrides):
+    values = {
+        "command": ("python", "-m", "pytest", "-q"),
+        "exit_code": 0,
+        "stdout": "5 passed",
+        "stderr": "",
+        "duration_seconds": 1.0,
+        "timed_out": False,
+    }
+
+    values.update(overrides)
+
+    return TestExecutionResult(**values)
+
+
+def test_interpret_successful_execution():
+    runner = VerificationRunner()
+
+    execution = create_execution_result()
+
+    result = runner.interpret_result(execution)
+
+    assert result.status == VerificationStatus.VERIFIED
+    assert result.required is True
+    assert result.reason == "tests_passed"
+    assert result.execution is execution
+
+
+def test_interpret_failed_tests():
+    runner = VerificationRunner()
+
+    execution = create_execution_result(
+        exit_code=1,
+        stdout="1 failed",
+    )
+
+    result = runner.interpret_result(execution)
+
+    assert result.status == VerificationStatus.FAILED
+    assert result.reason == "tests_failed"
+    assert result.execution is execution
+
+
+@pytest.mark.parametrize("exit_code", [2, 3, 4, 6, 10, -1])
+def test_interpret_unexpected_exit_codes(exit_code):
+    runner = VerificationRunner()
+
+    execution = create_execution_result(
+        exit_code=exit_code,
+    )
+
+    result = runner.interpret_result(execution)
+
+    assert result.status == VerificationStatus.INCONCLUSIVE
+    assert result.reason == "pytest_execution_error"
+
+
+def test_interpret_no_tests_collected():
+    runner = VerificationRunner()
+
+    execution = create_execution_result(
+        exit_code=5,
+        stdout="no tests ran",
+    )
+
+    result = runner.interpret_result(execution)
+
+    assert result.status == VerificationStatus.INCONCLUSIVE
+    assert result.reason == "no_tests_collected"
+
+
+def test_interpret_timeout():
+    runner = VerificationRunner()
+
+    execution = create_execution_result(
+        exit_code=None,
+        timed_out=True,
+    )
+
+    result = runner.interpret_result(execution)
+
+    assert result.status == VerificationStatus.INCONCLUSIVE
+    assert result.reason == "test_execution_timeout"
+
+
+def test_interpret_process_launch_failure():
+    runner = VerificationRunner()
+
+    execution = create_execution_result(
+        exit_code=None,
+        stderr="Failed to start pytest.",
+    )
+
+    result = runner.interpret_result(execution)
+
+    assert result.status == VerificationStatus.INCONCLUSIVE
+    assert result.reason == "test_execution_failed"
+
+
+def test_interpret_rejects_invalid_execution():
+    runner = VerificationRunner()
+
+    with pytest.raises(TypeError):
+        runner.interpret_result("invalid")

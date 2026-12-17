@@ -4,7 +4,11 @@ import subprocess
 import sys 
 import time 
 
-from src.verification.models import TestExecutionResult
+from src.verification.models import (
+    TestExecutionResult,
+    VerificationResult,
+    VerificationStatus,
+)
 
 class VerificationRunner:
 
@@ -110,3 +114,72 @@ class VerificationRunner:
                 ),
                 duration_seconds=duration
             )
+
+    def interpret_result(
+            self,
+            execution: TestExecutionResult
+    ) -> VerificationResult:
+        if not isinstance(execution, TestExecutionResult):
+            raise TypeError(
+                "execution object must be of type TestExecutionResult. "
+            )
+
+        if execution.timed_out:
+            return VerificationResult(
+                status=VerificationStatus.INCONCLUSIVE,
+                required=True,
+                reason="test_execution_timeout",
+                message=(
+                    "Pytest exceeded the configured execution timeout. "
+                ),
+                execution=execution 
+            )
+
+        if execution.exit_code is None:
+            return VerificationResult(
+                status=VerificationStatus.INCONCLUSIVE,
+                required=True,
+                reason="test_execution_failed",
+                message=(
+                    "Pytest could not be executed successfully. "
+                ),
+                execution=execution,
+            )
+
+        if execution.exit_code == 0:
+            return VerificationResult(
+                status=VerificationStatus.VERIFIED,
+                required=True,
+                reason="tests_passed",
+                message="All collected tests passed. ",
+                execution=execution,
+            )
+
+        if execution.exit_code == 1:
+            return VerificationResult(
+                status=VerificationStatus.FAILED,
+                required=True,
+                reason="tests_failed",
+                message="One or more tests failed.",
+                execution=execution,
+            )
+
+        if execution.exit_code == 5:
+            return VerificationResult(
+                status=VerificationStatus.INCONCLUSIVE,
+                required=True,
+                reason="no_tests_collected",
+                message="Pytest did not collect any tests.",
+                execution=execution,
+            )
+
+        return VerificationResult(
+            status=VerificationStatus.INCONCLUSIVE,
+            required=True,
+            reason="pytest_execution_error",
+            message=(
+                f"Pytest exited with unexpected or non-test "
+                f"error code {execution.exit_code}."
+            ),
+            execution=execution,
+        )
