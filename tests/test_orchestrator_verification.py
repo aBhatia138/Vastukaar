@@ -3,6 +3,7 @@ import pytest
 from src.agent.models import PlanStep, TaskPlan
 from src.agent.orchestrator import Orchestrator
 from src.agent.results import VerificationStatus
+from src.verification.models import VerificationResult
 from src.verification.snapshotter import WorkspaceSnapshotter 
 
 class FakePlanner:
@@ -33,18 +34,37 @@ class FakeAgent:
 
         return "Workspace operation completed. "
 
+class FakeVerificationRunner:
+    def __init__(self):
+        self.call_count = 0
+        self.workspace_roots = []
+
+    def run(self, workspace_root):
+        self.call_count += 1
+        self.workspace_roots.append(workspace_root)
+
+        return VerificationResult(
+            status=VerificationStatus.VERIFIED,
+            required=True,
+            reason="tests_passed",
+            message="All collected tests passed. ",
+        )
+
 @pytest.fixture
 def verification_environment(tmp_path):
     snapshotter = WorkspaceSnapshotter(tmp_path)
 
     def create(action=None):
+        verification_runner = FakeVerificationRunner()
+
         return Orchestrator(
             planner=FakePlanner(),
             agent=FakeAgent(action),
             snapshotter=snapshotter,
+            verification_runner=verification_runner,
         )
 
-    return tmp_path, snapshotter, create 
+    return tmp_path, snapshotter, create
 
 
 #Pyhton source changes 
@@ -65,8 +85,8 @@ def test_python_file_creation_requires_verification(
     verification = result.verification_result 
 
     assert verification.required is True 
-    assert verification.status == VerificationStatus.NOT_VERIFIED
-    assert verification.reason == "python_source_changed"
+    assert verification.status == VerificationStatus.VERIFIED
+    assert verification.reason == "tests_passed"
     assert verification.diff.created == ("new_module.py",)
 
 def test_python_file_modification_requires_verification(
@@ -80,13 +100,20 @@ def test_python_file_modification_requires_verification(
     def action():
         source_file.write_text("x = 2", encoding="utf-8")
 
-    result = create(action).run("Modify the Python module.")
+    orchestrator = create(action)
 
-    verification = result.verification_result
+    runner = orchestrator.verification_runner 
+
+    result = orchestrator.run("Modify the Python module.")
+
+    verification = result.verification_result 
+
+    assert runner.call_count == 1
+    assert runner.workspace_roots == [workspace.resolve()]
 
     assert verification.required is True
-    assert verification.status == VerificationStatus.NOT_VERIFIED
-    assert verification.reason == "python_source_changed"
+    assert verification.status == VerificationStatus.VERIFIED
+    assert verification.reason == "tests_passed"
     assert verification.diff.modified == ("main.py",)
 
 
@@ -106,8 +133,8 @@ def test_python_file_deletion_requires_verification(
     verification = result.verification_result
 
     assert verification.required is True
-    assert verification.status == VerificationStatus.NOT_VERIFIED
-    assert verification.reason == "python_source_changed"
+    assert verification.status == VerificationStatus.VERIFIED
+    assert verification.reason == "tests_passed"
     assert verification.diff.deleted == ("old_module.py",)
 
 
@@ -134,6 +161,30 @@ def test_documentation_only_changes_do_not_require_verification(
     assert verification.status == VerificationStatus.NOT_VERIFIED
     assert verification.reason == "no_python_source_changes"
     assert verification.diff.created == ("README.md",)
+
+def test_documentation_changes_skip_verification(
+    verification_environment,
+):
+    workspace, _, create = verification_environment
+
+    def action():
+        (workspace / "README.md").write_text(
+            "# Updated documentation",
+            encoding="utf-8",
+        )
+
+    orchestrator = create(action)
+
+    runner = orchestrator.verification_runner 
+
+    result = orchestrator.run("Update the documentation.")
+
+    verification = result.verification_result
+
+    assert runner.call_count == 0
+    assert verification.required is False
+    assert verification.status == VerificationStatus.NOT_VERIFIED
+    assert verification.reason == "no_python_source_changes"
 
 
 def test_no_workspace_changes_do_not_require_verification(

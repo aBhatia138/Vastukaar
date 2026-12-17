@@ -183,3 +183,7 @@ class VerificationRunner:
             ),
             execution=execution,
         )
+
+    def run(self, workspace_root: Path) -> VerificationResult:
+        execution = self.execute_tests(workspace_root)
+        return self.interpret_result(execution)

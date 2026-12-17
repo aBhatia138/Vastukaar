@@ -5,7 +5,8 @@ import pytest
 
 from src.verification.models import (
     TestExecutionResult,
-    VerificationStatus
+    VerificationStatus,
+    VerificationResult
 )
 from src.verification.runner import VerificationRunner
 import subprocess 

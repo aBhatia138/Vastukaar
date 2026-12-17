@@ -16,6 +16,7 @@ from src.agent.agent import Agent
 from src.agent.execution_context import ExecutionContext
 from src.agent.execution_manager import ExecutionManager
 from src.agent.telemetry import ExecutionTelemetry
+from src.verification.runner import VerificationRunner 
 
 from src.verification.comparator import (
     compare_snapshots,
@@ -33,6 +34,7 @@ class Orchestrator:
         agent: Agent,
         snapshotter: WorkspaceSnapshotter,
         max_agent_calls: int = 20,
+        verification_runner: VerificationRunner | None = None,
     ):
         if not isinstance(max_agent_calls, int) or isinstance(max_agent_calls, bool):
             raise TypeError(
@@ -48,11 +50,23 @@ class Orchestrator:
         self.agent = agent
         self.snapshotter = snapshotter 
         self.max_agent_calls = max_agent_calls
+        self.verification_runner = (
+            verification_runner if verification_runner is not None 
+            else VerificationRunner()
+        )
 
-    def run(self, user_request: str) -> OrchestrationResult:
+    def run(self, 
+            user_request: str, 
+            run_tests: bool = False
+    ) -> OrchestrationResult:
         if not isinstance(user_request, str) or not user_request.strip():
             raise ValueError(
                 "User request must be a non-empty string."
+            )
+
+        if not isinstance(run_tests, bool):
+            raise TypeError(
+                "run_tests must be a boolean. "
             )
 
         telemetry = ExecutionTelemetry()
@@ -234,18 +248,25 @@ class Orchestrator:
                     final=final_snapshot,
                 )
 
-                verification_required = self._requires_verification(diff)
+                source_changes_require_verification = self._requires_verification(diff)
+
+                verification_required = (
+                    run_tests or source_changes_require_verification
+                )
 
                 if verification_required:
+                    runner_result = self.verification_runner.run(
+                        self.snapshotter.workspace_root
+                    )
+
                     verification_result = VerificationResult(
-                        status=VerificationStatus.NOT_VERIFIED,
-                        required=True,
-                        reason="python_source_changed",
+                        status=runner_result.status,
+                        required=runner_result.required,
+                        reason=runner_result.reason,
                         diff=diff,
-                        message=(
-                            "Python source file changed. "
-                            "Independent verification is required. "
-                        ),
+                        message=runner_result.message,
+                        errors=runner_result.errors,
+                        execution=runner_result.execution,
                     )
 
                 else:
@@ -255,9 +276,9 @@ class Orchestrator:
                         reason="no_python_source_changes",
                         diff=diff,
                         message=(
-                            "No python source files changed. "
+                            "No Python source files changed. "
                             "Independent verification is not required "
-                            "under the current default policy. "
+                            "under the current default policy."
                         ),
                     )
 
