@@ -295,4 +295,119 @@ def test_final_snapshot_error_is_inconclusive(
         for error in verification.errors
     )
 
+def test_explicit_test_request_runs_when_baseline_snapshot_fails(
+    verification_environment,
+    monkeypatch,
+):
+    _, snapshotter, create = verification_environment
+    orchestrator = create()
+    runner = orchestrator.verification_runner
+
+    def fail_snapshot():
+        raise OSError("Baseline snapshot failed.")
+
+    monkeypatch.setattr(
+        snapshotter,
+        "create_snapshot",
+        fail_snapshot,
+    )
+
+    result = orchestrator.run(
+        "Review the documentation.",
+        run_tests=True,
+    )
+
+    verification = result.verification_result
+
+    assert runner.call_count == 1
+    assert verification.status == VerificationStatus.VERIFIED
+    assert verification.reason == "tests_passed"
+    assert verification.required is True
+    assert verification.diff is None
+    assert any(
+        "Baseline snapshot failed." in error
+        for error in verification.errors
+    )
+
+def test_explicit_test_request_runs_when_final_snapshot_fails(
+    verification_environment,
+    monkeypatch,
+):
+    _, snapshotter, create = verification_environment
+    orchestrator = create()
+    runner = orchestrator.verification_runner
+
+    original_create_snapshot = snapshotter.create_snapshot
+    call_count = 0
+
+    def fail_final_snapshot():
+        nonlocal call_count
+        call_count += 1
+
+        if call_count == 2:
+            raise OSError("Final snapshot failed.")
+
+        return original_create_snapshot()
+
+    monkeypatch.setattr(
+        snapshotter,
+        "create_snapshot",
+        fail_final_snapshot,
+    )
+
+    result = orchestrator.run(
+        "Review the documentation.",
+        run_tests=True,
+    )
+
+    verification = result.verification_result
+
+    assert runner.call_count == 1
+    assert verification.status == VerificationStatus.VERIFIED
+    assert verification.reason == "tests_passed"
+    assert verification.required is True
+    assert verification.diff is None
+    assert any(
+        "Final snapshot failed." in error
+        for error in verification.errors
+    )
+
+def test_snapshot_failure_without_explicit_request_is_inconclusive(
+    verification_environment,
+    monkeypatch,
+):
+    _, snapshotter, create = verification_environment
+    orchestrator = create()
+    runner = orchestrator.verification_runner
+
+    original_create_snapshot = snapshotter.create_snapshot
+    call_count = 0
+
+    def fail_final_snapshot():
+        nonlocal call_count
+        call_count += 1
+
+        if call_count == 2:
+            raise OSError("Final snapshot failed.")
+
+        return original_create_snapshot()
+
+    monkeypatch.setattr(
+        snapshotter,
+        "create_snapshot",
+        fail_final_snapshot,
+    )
+
+    result = orchestrator.run("Review the documentation.")
+
+    verification = result.verification_result
+
+    assert runner.call_count == 0
+    assert verification.status == VerificationStatus.INCONCLUSIVE
+    assert verification.required is True
+    assert verification.reason == "workspace_comparison_failed"
+    assert "Final snapshot failed." in verification.errors[0]
+
+
+
 

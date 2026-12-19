@@ -55,10 +55,13 @@ class Orchestrator:
             else VerificationRunner()
         )
 
-    def run(self, 
-            user_request: str, 
-            run_tests: bool = False
+
+    def run(
+        self,
+        user_request: str,
+        run_tests: bool = False,
     ) -> OrchestrationResult:
+
         if not isinstance(user_request, str) or not user_request.strip():
             raise ValueError(
                 "User request must be a non-empty string."
@@ -66,18 +69,30 @@ class Orchestrator:
 
         if not isinstance(run_tests, bool):
             raise TypeError(
-                "run_tests must be a boolean. "
+                "run_tests must be a boolean."
             )
 
         telemetry = ExecutionTelemetry()
 
         try:
+            # Capture the initial workspace state before planning or execution.
+            # Snapshot failure must not prevent the requested task from running.
+            baseline_snapshot = None
+            baseline_snapshot_error = None
 
-            # Capture the initial workspace state before p0alnning or execution
-            baseline_snapshot = self.snapshotter.create_snapshot()
+            try:
+                baseline_snapshot = self.snapshotter.create_snapshot()
+
+            except Exception as exc:
+                baseline_snapshot_error = (
+                    f"{type(exc).__name__}: {exc}"
+                )
 
             # 1. Generate a structured task plan.
-            plan = self.planner.create_plan(user_request, telemetry=telemetry)
+            plan = self.planner.create_plan(
+                user_request,
+                telemetry=telemetry,
+            )
 
             # 2. Create fresh execution state.
             execution_manager = ExecutionManager(plan)
@@ -137,11 +152,11 @@ class Orchestrator:
                     step=step,
                 )
 
-                #Collect file changes made during execution_attempt
+                # Collect file changes made during this execution attempt.
                 file_changes: list[FileChange] = []
 
-                #Assume tracking is complete unless event collection fails
-                file_change_tracking_complete = True 
+                # Assume tracking is complete unless event collection fails.
+                file_change_tracking_complete = True
 
                 def collect_file_change(change: FileChange) -> None:
                     nonlocal file_change_tracking_complete
@@ -149,13 +164,13 @@ class Orchestrator:
                     try:
                         if not isinstance(change, FileChange):
                             raise TypeError(
-                                "change must be a FileChange instance. "
+                                "change must be a FileChange instance."
                             )
-                        
+
                         file_changes.append(change)
 
                     except Exception:
-                        file_change_tracking_complete = False 
+                        file_change_tracking_complete = False
                         raise
 
                 agent_calls += 1
@@ -183,7 +198,9 @@ class Orchestrator:
                         message=error_message,
                         error=error_message,
                         file_changes=file_changes,
-                        file_change_tracking_complete=file_change_tracking_complete,
+                        file_change_tracking_complete=(
+                            file_change_tracking_complete
+                        ),
                     )
 
                     context.record_step_result(result)
@@ -210,7 +227,9 @@ class Orchestrator:
                         message=error_message,
                         error=error_message,
                         file_changes=file_changes,
-                        file_change_tracking_complete=file_change_tracking_complete,
+                        file_change_tracking_complete=(
+                            file_change_tracking_complete
+                        ),
                     )
 
                     context.record_step_result(result)
@@ -230,7 +249,9 @@ class Orchestrator:
                     agent_response=agent_response,
                     message="Agent returned a non-empty response.",
                     file_changes=file_changes,
-                    file_change_tracking_complete=file_change_tracking_complete,
+                    file_change_tracking_complete=(
+                        file_change_tracking_complete
+                    ),
                 )
 
                 context.record_step_result(result)
@@ -240,15 +261,86 @@ class Orchestrator:
 
                 context.current_step_id = None
 
-            try:
-                final_snapshot = self.snapshotter.create_snapshot()
+            # 4. Determine whether independent verification is required.
+            snapshot_error = baseline_snapshot_error
 
-                diff = compare_snapshots(
-                    baseline=baseline_snapshot,
-                    final=final_snapshot,
+            snapshot_error_reason = (
+                "baseline_snapshot_failed"
+                if baseline_snapshot_error is not None
+                else None
+            )
+
+            diff = None
+
+            # Only compare snapshots if the baseline was captured successfully.
+            if snapshot_error is None:
+                try:
+                    final_snapshot = self.snapshotter.create_snapshot()
+
+                    diff = compare_snapshots(
+                        baseline=baseline_snapshot,
+                        final=final_snapshot,
+                    )
+
+                except IncompleteSnapshotError as exc:
+                    snapshot_error = str(exc)
+                    snapshot_error_reason = (
+                        "incomplete_workspace_snapshot"
+                    )
+
+                except Exception as exc:
+                    snapshot_error = (
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                    snapshot_error_reason = (
+                        "workspace_comparison_failed"
+                    )
+
+            # 5. Handle snapshot failures.
+            if snapshot_error is not None:
+
+                if run_tests:
+                    # An explicit test request overrides snapshot-based
+                    # test selection.
+                    runner_result = self.verification_runner.run(
+                        self.snapshotter.workspace_root
+                    )
+
+                    combined_errors = (
+                        tuple(runner_result.errors) + (snapshot_error,)
+                    )
+
+                    verification_result = VerificationResult(
+                        status=runner_result.status,
+                        required=True,
+                        reason=runner_result.reason,
+                        diff=None,
+                        message=(
+                            f"{runner_result.message} "
+                            "However, workspace comparison was inconclusive "
+                            f"({snapshot_error_reason}): {snapshot_error}"
+                        ),
+                        errors=combined_errors,
+                        execution=runner_result.execution,
+                    )
+
+                else:
+                    verification_result = VerificationResult(
+                        status=VerificationStatus.INCONCLUSIVE,
+                        required=True,
+                        reason=snapshot_error_reason,
+                        message=(
+                            "Workspace comparison could not be completed. "
+                            "Verification cannot safely be skipped."
+                        ),
+                        errors=(snapshot_error,),
+                    )
+
+            # 6. Handle successful snapshot comparison.
+            else:
+                source_changes_require_verification = (
+                    self._requires_verification(diff)
                 )
-
-                source_changes_require_verification = self._requires_verification(diff)
 
                 verification_required = (
                     run_tests or source_changes_require_verification
@@ -261,7 +353,7 @@ class Orchestrator:
 
                     verification_result = VerificationResult(
                         status=runner_result.status,
-                        required=runner_result.required,
+                        required=True,
                         reason=runner_result.reason,
                         diff=diff,
                         message=runner_result.message,
@@ -282,32 +374,6 @@ class Orchestrator:
                         ),
                     )
 
-            except IncompleteSnapshotError as e:
-                verification_result = VerificationResult(
-                    status=VerificationStatus.INCONCLUSIVE,
-                    required=True,
-                    reason="incomplete_workspace_snapshot",
-                    message=(
-                        "Workspace comparison could not be completed. "
-                        "Verification cannot safely be skipped. "
-                    ),
-                    errors=(str(e),),
-                )
-
-            except Exception as e:
-                verification_result = VerificationResult(
-                    status=VerificationStatus.INCONCLUSIVE,
-                    required=True,
-                    reason="workspace_comparison_failed",
-                    message=(
-                        "An unexpected error occurred while capturing "
-                        "or comparing the final workspace state. "
-                    ),
-                    errors=(
-                        f"{type(e).__name__}: {e}",
-                    ),
-                )
-
         finally:
             telemetry.finish()
 
@@ -318,8 +384,9 @@ class Orchestrator:
             step_results=list(context.step_results),
             message=message,
             telemetry_summary=telemetry.summary(),
-            verification_result=verification_result
+            verification_result=verification_result,
         )
+
 
     @staticmethod
     def _build_step_prompt(
