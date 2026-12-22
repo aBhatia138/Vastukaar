@@ -10,6 +10,11 @@ from src.verification.models import (
     VerificationStatus,
 )
 
+from src.verification.project import (
+    ProjectDetector,
+    DependencyStatus
+)
+
 class VerificationRunner:
 
     def __init__(self, timeout_seconds: int | float = 300) -> None:
@@ -185,5 +190,39 @@ class VerificationRunner:
         )
 
     def run(self, workspace_root: Path) -> VerificationResult:
+
+        #Inspect the project before executing tests 
+        try:
+            inspection = ProjectDetector(
+                workspace_root
+            ).inspect_dependencies()
+
+        except Exception as e:
+            return VerificationResult(
+                status=VerificationStatus.INCONCLUSIVE,
+                required=True,
+                reason="project_inspection_failed",
+                message="Could not inspect project configuration. Tests were not executed. ",
+                errors=(f"{type(e).__name__}: {e}",),
+            )
+
+        #Do not execute tests when dependency declarations 
+        #violate the supported dependency policy
+
+        if inspection.status == DependencyStatus.UNSUPPORTED:
+            return VerificationResult(
+                status=VerificationStatus.INCONCLUSIVE,
+                required=True,
+                reason="unsupported_dependencies",
+                message=(
+                    "Dependency declarations are unsupported. "
+                    "Tests were not executed. "
+                ),
+                errors=inspection.errors,
+            )
+
+        #Supported or undeclared dependencies:
+        #continue using the existing environment 
         execution = self.execute_tests(workspace_root)
+
         return self.interpret_result(execution)

@@ -8,9 +8,17 @@ from src.verification.models import (
     VerificationStatus,
     VerificationResult
 )
+
+from src.verification.project import (
+    DependencyInspection,
+    DependencyStatus
+)
+
 from src.verification.runner import VerificationRunner
+
 import subprocess 
-from unittest.mock import Mock 
+
+from unittest.mock import Mock, patch
 
 
 def test_default_timeout():
@@ -280,3 +288,97 @@ def test_interpret_rejects_invalid_execution():
 
     with pytest.raises(TypeError):
         runner.interpret_result("invalid")
+
+def test_supported_dependencies_allow_test_execution(tmp_path):
+    runner = VerificationRunner()
+
+    execution = create_execution_result(exit_code=0)
+
+    with patch(
+        "src.verification.runner.ProjectDetector.inspect_dependencies",
+            return_value=DependencyInspection(
+                status=DependencyStatus.SUPPORTED,
+                dependencies=("pytest==9.2.0",),
+            ),
+        ), patch.object(
+            runner,
+            "execute_tests",
+            return_value=execution,
+    ) as execute_mock:
+        result = runner.run(tmp_path)
+
+    execute_mock.assert_called_once_with(tmp_path)
+
+    assert result.status == VerificationStatus.VERIFIED
+    assert result.reason == "tests_passed"
+    assert result.execution == execution 
+
+def test_no_declared_dependencies_allow_test_execution(tmp_path):
+    runner = VerificationRunner()
+
+    execution = create_execution_result(exit_code=0)
+
+    with patch(
+        "src.verification.runner.ProjectDetector.inspect_dependencies",
+        return_value=DependencyInspection(
+            status=DependencyStatus.NOT_DECLARED,
+        ),
+    ), patch.object(
+        runner,
+        "execute_tests",
+        return_value=execution,
+    ) as execute_mock:
+
+        result = runner.run(tmp_path)
+
+    execute_mock.assert_called_once_with(tmp_path)
+
+    assert result.status == VerificationStatus.VERIFIED
+    assert result.execution == execution
+
+
+def test_unsupported_dependencies_prevent_test_execution(tmp_path):
+    runner = VerificationRunner()
+
+    with patch(
+        "src.verification.runner.ProjectDetector.inspect_dependencies",
+        return_value=DependencyInspection(
+            status=DependencyStatus.UNSUPPORTED,
+            errors=("Git dependencies are not supported.",),
+        ),
+    ), patch.object(
+        runner,
+        "execute_tests",
+    ) as execute_mock:
+
+        result = runner.run(tmp_path)
+
+    execute_mock.assert_not_called()
+
+    assert result.status == VerificationStatus.INCONCLUSIVE
+    assert result.required is True
+    assert result.reason == "unsupported_dependencies"
+    assert result.execution is None
+    assert result.errors == ("Git dependencies are not supported.",)
+
+
+def test_project_inspection_error_prevents_test_execution(tmp_path):
+    runner = VerificationRunner()
+
+    with patch(
+        "src.verification.runner.ProjectDetector.inspect_dependencies",
+        side_effect=OSError("Cannot read project configuration."),
+    ), patch.object(
+        runner,
+        "execute_tests",
+    ) as execute_mock:
+
+        result = runner.run(tmp_path)
+
+    execute_mock.assert_not_called()
+
+    assert result.status == VerificationStatus.INCONCLUSIVE
+    assert result.required is True
+    assert result.reason == "project_inspection_failed"
+    assert result.execution is None
+    assert "OSError" in result.errors[0]
