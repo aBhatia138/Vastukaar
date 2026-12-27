@@ -100,24 +100,15 @@ class ProjectDetector:
         )
 
     def inspect_dependencies(self) -> DependencyInspection:
-        
-        info = self.detect()
 
-        if dependency_path.is_symlink():
-            return DependencyInspection(
-                status=DependencyStatus.UNSUPPORTED,
-                errors=("Dependency manifest must not be a symbolic link.",),
-            )
+        info = self.detect()
 
         if not info.dependency_files:
             return DependencyInspection(
                 status=DependencyStatus.NOT_DECLARED,
             )
 
-        dependencies = []
-        errors = []
-
-        #Avoid ambiguous dependency declarations for now.
+        # Avoid ambiguous dependency declarations for now.
         if len(info.dependency_files) > 1:
             return DependencyInspection(
                 status=DependencyStatus.UNSUPPORTED,
@@ -130,21 +121,25 @@ class ProjectDetector:
         dependency_file = info.dependency_files[0]
         dependency_path = self.workspace_root / dependency_file
 
+        # Reject symbolic links before reading the manifest.
+        if dependency_path.is_symlink():
+            return DependencyInspection(
+                status=DependencyStatus.UNSUPPORTED,
+                errors=("Dependency manifest must not be a symbolic link.",),
+            )
+
+        dependencies = []
+        errors = []
+
         try:
             if dependency_file == "requirements.txt":
-                dependencies = self._read_requirements(
-                    dependency_path
-                )
+                dependencies = self._read_requirements(dependency_path)
 
             elif dependency_file == "pyproject.toml":
-                dependencies = self._read_pyproject(
-                    dependency_path
-                )
+                dependencies = self._read_pyproject(dependency_path)
 
         except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
-            errors.append(
-                f"{type(e).__name__}: {e}"
-            )
+            errors.append(f"{type(e).__name__}: {e}")
 
         if errors:
             return DependencyInspection(
