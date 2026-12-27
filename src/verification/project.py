@@ -25,7 +25,7 @@ class DependencyInspection:
 
 class ProjectDetector:
 
-    PORJECT_FILES = (
+    PROJECT_FILES = (
         "pyproject.toml",
         "setup.py",
         "setup.cfg",
@@ -72,7 +72,7 @@ class ProjectDetector:
 
         project_files = tuple(
             filename 
-            for filename in self.PORJECT_FILES
+            for filename in self.PROJECT_FILES
             if (self.workspace_root / filename).is_file() 
         )
 
@@ -102,6 +102,12 @@ class ProjectDetector:
     def inspect_dependencies(self) -> DependencyInspection:
         
         info = self.detect()
+
+        if dependency_path.is_symlink():
+            return DependencyInspection(
+                status=DependencyStatus.UNSUPPORTED,
+                errors=("Dependency manifest must not be a symbolic link.",),
+            )
 
         if not info.dependency_files:
             return DependencyInspection(
