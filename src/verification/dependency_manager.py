@@ -17,14 +17,14 @@ from src.verification.project import (
 )
 
 
-class DependencyPreparationStatus(str, Enum):
+class DependencyPreperationStatus(str, Enum):
     READY = "ready"
     FAILED = "failed"
 
 
 @dataclass(frozen=True)
-class DependencyPreparationResult:
-    status: DependencyPreparationStatus
+class DependencyPreperationResult:
+    status: DependencyPreperationStatus
     environment_path: Path | None
     python_executable: Path | None
     errors: tuple[str, ...] = ()
@@ -144,7 +144,7 @@ class DependencyManager:
     def prepare(
         self,
         inspection: DependencyInspection,
-    ) -> DependencyPreparationResult:
+    ) -> DependencyPreperationResult:
 
         if not isinstance(inspection, DependencyInspection):
             raise TypeError(
@@ -152,8 +152,8 @@ class DependencyManager:
             )
 
         if inspection.status == DependencyStatus.UNSUPPORTED:
-            return DependencyPreparationResult(
-                status=DependencyPreparationStatus.FAILED,
+            return DependencyPreperationResult(
+                status=DependencyPreperationStatus.FAILED,
                 environment_path=None,
                 python_executable=None,
                 errors=inspection.errors,
@@ -171,8 +171,8 @@ class DependencyManager:
                 inspection.dependencies,
             )
 
-            return DependencyPreparationResult(
-                status=DependencyPreparationStatus.READY,
+            return DependencyPreperationResult(
+                status=DependencyPreperationStatus.READY,
                 environment_path=environment_path,
                 python_executable=python_executable,
             )
@@ -186,8 +186,8 @@ class DependencyManager:
             if environment_path is not None:
                 rmtree(environment_path, ignore_errors=True)
 
-            return DependencyPreparationResult(
-                status=DependencyPreparationStatus.FAILED,
+            return DependencyPreperationResult(
+                status=DependencyPreperationStatus.FAILED,
                 environment_path=None,
                 python_executable=None,
                 errors=(
@@ -197,12 +197,12 @@ class DependencyManager:
 
     @staticmethod
     def cleanup(
-        result: DependencyPreparationResult,
+        result: DependencyPreperationResult,
     ) -> None:
 
-        if not isinstance(result, DependencyPreparationResult):
+        if not isinstance(result, DependencyPreperationResult):
             raise TypeError(
-                "result must be a DependencyPreparationResult instance."
+                "result must be a DependencyPreperationResult instance."
             )
 
         if result.environment_path is not None:

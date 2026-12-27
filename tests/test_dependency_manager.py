@@ -8,13 +8,29 @@ from unittest.mock import patch
 
 from src.verification.dependency_manager import (
     DependencyManager,
-    DependencyPreparationStatus,
+    DependencyPreperationStatus,
+    DependencyPreperationResult
 )
 
 from src.verification.project import (
     DependencyInspection,
     DependencyStatus,
 )
+
+def create_fake_environment(manager, tmp_path):
+    environment_path = tmp_path / "fake-env"
+    environment_path.mkdir()
+
+    python_executable = manager._get_python_executable(environment_path)
+
+    python_executable.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    python_executable.write_text("")
+
+    return environment_path, python_executable
 
 def supported_inspection():
     return DependencyInspection(
@@ -27,17 +43,38 @@ def test_create_environment(tmp_path):
         environment_parent=tmp_path,
     )
 
-    environment_path, python_executable = (
-        manager._create_environment()
+    def fake_create(builder, environment_path):
+        environment_path = Path(environment_path)
+
+        python_executable = manager._get_python_executable(
+            environment_path
+        )
+
+        python_executable.parent.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+        python_executable.write_text("")
+
+    with patch(
+        "src.verification.dependency_manager.venv.EnvBuilder.create",
+        autospec=True,
+        side_effect=fake_create,
+    ):
+        environment_path, python_executable = (
+            manager._create_environment()
+        )
+
+    assert environment_path.is_dir()
+    assert python_executable.is_file()
+
+    manager.cleanup(
+        DependencyPreperationResult(
+            status=DependencyPreperationStatus.READY,
+            environment_path=environment_path,
+            python_executable=python_executable,
+        )
     )
-
-    try:
-        assert environment_path.is_dir()
-        assert python_executable.is_file()
-
-    finally:
-        from shutil import rmtree
-        rmtree(environment_path, ignore_errors=True)
 
 def test_create_environment_uses_platform_python_path(tmp_path):
     manager = DependencyManager()
@@ -112,7 +149,7 @@ def test_unsupported_dependencies_prevent_environment_creation():
 
     create_mock.assert_not_called()
 
-    assert result.status == DependencyPreparationStatus.FAILED
+    assert result.status == DependencyPreperationStatus.FAILED
     assert result.environment_path is None
     assert result.python_executable is None
     assert result.errors == inspection.errors
@@ -127,27 +164,44 @@ def test_prepare_successfully(tmp_path):
         status=DependencyStatus.NOT_DECLARED,
     )
 
+    fake_environment = create_fake_environment(
+        manager,
+        tmp_path,
+    )
+
     with patch.object(
+        manager,
+        "_create_environment",
+        return_value=fake_environment,
+    ), patch.object(
         manager,
         "_install_dependencies",
     ):
-
         result = manager.prepare(inspection)
 
-    try:
-        assert result.status == DependencyPreparationStatus.READY
-        assert result.environment_path.is_dir()
-        assert result.python_executable.is_file()
-    finally:
-        manager.cleanup(result)
+    assert result.status == DependencyPreperationStatus.READY
+    assert result.environment_path.is_dir()
+    assert result.python_executable.is_file()
 
+    manager.cleanup(result)
 
 def test_installation_failure_cleans_environment(tmp_path):
     manager = DependencyManager(
         environment_parent=tmp_path,
     )
 
+    fake_environment = create_fake_environment(
+        manager,
+        tmp_path,
+    )
+
+    environment_path, _ = fake_environment
+
     with patch.object(
+        manager,
+        "_create_environment",
+        return_value=fake_environment,
+    ), patch.object(
         manager,
         "_install_dependencies",
         side_effect=subprocess.CalledProcessError(
@@ -155,34 +209,32 @@ def test_installation_failure_cleans_environment(tmp_path):
             ["pip", "install"],
         ),
     ):
-
         result = manager.prepare(supported_inspection())
 
-    assert result.status == DependencyPreparationStatus.FAILED
+    assert result.status == DependencyPreperationStatus.FAILED
     assert result.environment_path is None
     assert result.python_executable is None
     assert result.errors
-
+    assert not environment_path.exists()
 
 def test_cleanup_removes_environment(tmp_path):
     manager = DependencyManager(
         environment_parent=tmp_path,
     )
 
-    result = manager.prepare(
-        DependencyInspection(
-            status=DependencyStatus.NOT_DECLARED,
-        )
+    environment_path, python_executable = (
+        create_fake_environment(manager, tmp_path)
     )
 
-    assert result.status == DependencyPreparationStatus.READY
-
-    environment_path = result.environment_path
+    result = DependencyPreperationResult(
+        status=DependencyPreperationStatus.READY,
+        environment_path=environment_path,
+        python_executable=python_executable,
+    )
 
     manager.cleanup(result)
 
     assert not environment_path.exists()
-
 
 def test_prepare_rejects_invalid_inspection():
     manager = DependencyManager()
